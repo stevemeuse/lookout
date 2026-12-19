@@ -95,7 +95,7 @@ pub fn get_streams(device_url: &str, credentials: &Credentials) -> Result<Camera
     Ok(CameraStreams { info, profiles })
 }
 
-struct Client {
+pub(crate) struct Client {
     agent: ureq::Agent,
     credentials: Credentials,
     /// Camera clock minus our clock, in seconds.
@@ -103,9 +103,14 @@ struct Client {
 }
 
 impl Client {
-    fn new(credentials: Credentials) -> Self {
+    pub(crate) fn new(credentials: Credentials) -> Self {
+        Self::with_timeout(credentials, HTTP_TIMEOUT)
+    }
+
+    /// For long-polling calls (PullMessages), which wait on the camera.
+    pub(crate) fn with_timeout(credentials: Credentials, timeout: Duration) -> Self {
         let agent = ureq::Agent::config_builder()
-            .timeout_global(Some(HTTP_TIMEOUT))
+            .timeout_global(Some(timeout))
             // SOAP faults come with 400/500 status codes: read their bodies.
             .http_status_as_error(false)
             .build()
@@ -114,7 +119,7 @@ impl Client {
     }
 
     /// Best effort: on failure the local clock is used as is.
-    fn sync_clock(&mut self, device_url: &str) {
+    pub(crate) fn sync_clock(&mut self, device_url: &str) {
         if let Some(camera_time) = self
             .call(device_url, GET_SYSTEM_DATE_AND_TIME, false)
             .ok()
@@ -124,14 +129,21 @@ impl Client {
         }
     }
 
-    fn call(&self, url: &str, body: &str, authenticate: bool) -> Result<String> {
-        let header = if authenticate {
+    pub(crate) fn call(&self, url: &str, body: &str, authenticate: bool) -> Result<String> {
+        self.call_with_headers(url, body, authenticate, "")
+    }
+
+    /// `extra_headers`: e.g. WS-Addressing Action/To, which event
+    /// subscriptions need.
+    pub(crate) fn call_with_headers(&self, url: &str, body: &str, authenticate: bool, extra_headers: &str) -> Result<String> {
+        let mut header = if authenticate {
             let created = format_utc(unix_now() + self.clock_offset);
             let nonce = uuid::Uuid::new_v4().into_bytes();
             security_header(&self.credentials, &created, &nonce)
         } else {
             String::new()
         };
+        header.push_str(extra_headers);
         let request = envelope(&header, body);
 
         let mut response = self
@@ -160,7 +172,7 @@ impl Client {
 
 // ---- Requests ----
 
-const GET_SYSTEM_DATE_AND_TIME: &str = "<tds:GetSystemDateAndTime/>";
+pub(crate) const GET_SYSTEM_DATE_AND_TIME: &str = "<tds:GetSystemDateAndTime/>";
 const GET_MEDIA_CAPABILITIES: &str =
     "<tds:GetCapabilities><tds:Category>Media</tds:Category></tds:GetCapabilities>";
 const GET_DEVICE_INFORMATION: &str = "<tds:GetDeviceInformation/>";
@@ -177,7 +189,7 @@ fn get_stream_uri(profile_token: &str) -> String {
 
 fn envelope(header: &str, body: &str) -> String {
     format!(
-        r#"<?xml version="1.0" encoding="UTF-8"?><s:Envelope xmlns:s="http://www.w3.org/2003/05/soap-envelope" xmlns:tds="http://www.onvif.org/ver10/device/wsdl" xmlns:trt="http://www.onvif.org/ver10/media/wsdl" xmlns:tt="http://www.onvif.org/ver10/schema"><s:Header>{header}</s:Header><s:Body>{body}</s:Body></s:Envelope>"#
+        r#"<?xml version="1.0" encoding="UTF-8"?><s:Envelope xmlns:s="http://www.w3.org/2003/05/soap-envelope" xmlns:tds="http://www.onvif.org/ver10/device/wsdl" xmlns:trt="http://www.onvif.org/ver10/media/wsdl" xmlns:tt="http://www.onvif.org/ver10/schema" xmlns:tev="http://www.onvif.org/ver10/events/wsdl" xmlns:wsnt="http://docs.oasis-open.org/wsn/b-2" xmlns:wsa="http://www.w3.org/2005/08/addressing"><s:Header>{header}</s:Header><s:Body>{body}</s:Body></s:Envelope>"#
     )
 }
 
@@ -196,7 +208,7 @@ fn security_header(credentials: &Credentials, created: &str, nonce: &[u8]) -> St
     )
 }
 
-fn xml_escape(s: &str) -> String {
+pub(crate) fn xml_escape(s: &str) -> String {
     s.replace('&', "&amp;")
         .replace('<', "&lt;")
         .replace('>', "&gt;")
@@ -206,16 +218,16 @@ fn xml_escape(s: &str) -> String {
 
 // ---- Responses (elements matched by local name: prefixes vary by vendor) ----
 
-fn child<'a, 'i>(node: Node<'a, 'i>, name: &str) -> Option<Node<'a, 'i>> {
+pub(crate) fn child<'a, 'i>(node: Node<'a, 'i>, name: &str) -> Option<Node<'a, 'i>> {
     node.children().find(|n| n.tag_name().name() == name)
 }
 
-fn descendant<'a, 'i>(node: Node<'a, 'i>, name: &str) -> Option<Node<'a, 'i>> {
+pub(crate) fn descendant<'a, 'i>(node: Node<'a, 'i>, name: &str) -> Option<Node<'a, 'i>> {
     node.descendants().find(|n| n.tag_name().name() == name)
 }
 
 /// Text of the element at `path` below `node`, e.g. `["Resolution", "Width"]`.
-fn text_at(node: Node, path: &[&str]) -> Option<String> {
+pub(crate) fn text_at(node: Node, path: &[&str]) -> Option<String> {
     let mut current = node;
     for name in path {
         current = child(current, name)?;

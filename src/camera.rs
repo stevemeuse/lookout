@@ -37,9 +37,19 @@ pub struct SavedCamera {
     /// SHA-256 of the camera's HTTPS certificate, remembered on first use.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tls_fingerprint: Option<String>,
+    /// Watch the camera's events and notify about motion, people and rings.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub alerts: bool,
 }
 
 impl SavedCamera {
+    /// Same camera, reached the same way and shown under the same name:
+    /// a running stream or event subscription for it is still valid.
+    pub fn same_connection(&self, other: &SavedCamera) -> bool {
+        (&self.id, &self.name, &self.host, &self.username, &self.device_url, &self.rtsp_url)
+            == (&other.id, &other.name, &other.host, &other.username, &other.device_url, &other.rtsp_url)
+    }
+
     /// The ONVIF device service to ask, assuming Reolink's port 8000 when
     /// the camera was not discovered.
     pub fn onvif_url(&self) -> String {

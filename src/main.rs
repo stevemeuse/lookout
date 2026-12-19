@@ -3,6 +3,7 @@ mod config;
 mod discovery;
 mod https;
 mod onvif;
+mod onvif_events;
 mod reolink;
 mod reolink_api;
 mod secrets;
@@ -24,6 +25,9 @@ fn main() -> anyhow::Result<()> {
         // `--reolink <saved camera's IP, name or id> <GetCommand> [JSON param] [--range]`:
         // read a setting through Reolink's web API with the saved login.
         Some("--reolink") => return print_reolink(),
+        // `--events <saved camera's IP, name or id> [seconds]`: list the
+        // camera's event topics, then print events as they arrive.
+        Some("--events") => return print_events(),
         _ => {}
     }
 
@@ -129,4 +133,56 @@ fn print_reolink() -> anyhow::Result<()> {
     let output = serde_json::json!({ "value": reply.value, "range": reply.range });
     println!("{}", serde_json::to_string_pretty(&output)?);
     Ok(())
+}
+
+/// A saved camera by IP, name or id, with its password from the keyring.
+fn saved_camera(target: &str) -> anyhow::Result<(camera::SavedCamera, camera::Credentials)> {
+    use anyhow::Context;
+    let config = config::Config::load()?;
+    let camera = config
+        .cameras
+        .iter()
+        .find(|c| c.host == target || c.name == target || c.id == target)
+        .cloned()
+        .with_context(|| format!("no saved camera matches {target}"))?;
+    let password = secrets::lookup(&camera.id)?.context("no password saved for this camera")?;
+    let credentials = camera::Credentials { username: camera.username.clone(), password };
+    Ok((camera, credentials))
+}
+
+fn print_events() -> anyhow::Result<()> {
+    use std::io::Write;
+    use std::time::{Duration, Instant};
+    let usage = "usage: mp-cam --events <saved camera's IP, name or id> [seconds]";
+    let args: Vec<String> = std::env::args().skip(2).collect();
+    let Some(target) = args.first() else { anyhow::bail!(usage) };
+    let duration = args.get(1).map(|s| s.parse::<u64>()).transpose()?.map(Duration::from_secs);
+    let (camera, credentials) = saved_camera(target)?;
+    let device_url = camera.onvif_url();
+
+    println!("{}: event topics", camera.name);
+    match onvif_events::topics(&device_url, &credentials) {
+        Ok(topics) => topics.iter().for_each(|t| println!("  {t}")),
+        Err(err) => println!("  (could not list them: {err:#})"),
+    }
+    let mut subscription = onvif_events::Subscription::create(&device_url, &credentials)?;
+    println!("Listening{}…", duration.map(|d| format!(" for {} s", d.as_secs())).unwrap_or_default());
+    let start = Instant::now();
+    while duration.map_or(true, |d| start.elapsed() < d) {
+        for event in subscription.pull()? {
+            let items = |list: &[(String, String)]| {
+                list.iter().map(|(k, v)| format!("{k}={v}")).collect::<Vec<_>>().join(" ")
+            };
+            println!(
+                "{:>6.1}s {:<11} {}  [{}]  {}",
+                start.elapsed().as_secs_f64(),
+                event.operation,
+                event.short_topic(),
+                items(&event.data),
+                items(&event.source),
+            );
+        }
+        std::io::stdout().flush()?;
+    }
+    subscription.unsubscribe()
 }

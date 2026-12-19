@@ -1,6 +1,7 @@
 //! Main window: saved and discovered cameras on the left; on the right
 //! either a grid of all cameras (substreams) or one camera (single view).
 
+mod alerts;
 mod camera_dialog;
 mod connect;
 mod settings_window;
@@ -8,6 +9,7 @@ mod sidebar;
 mod tile;
 
 use std::cell::{Cell, OnceCell, RefCell};
+use std::collections::HashMap;
 use std::rc::Rc;
 
 use anyhow::anyhow;
@@ -23,6 +25,7 @@ use crate::video::Player;
 use camera_dialog::{Fields, Handle, Options};
 use connect::{ResolveError, StreamCache};
 use sidebar::{Event, Sidebar};
+use alerts::Alerts;
 use tile::Tile;
 
 const CSS: &str = "
@@ -33,6 +36,17 @@ const CSS: &str = "
     background-color: rgba(0, 0, 0, 0.55);
     padding: 2px 8px;
     border-bottom-right-radius: 4px;
+}
+.mp-tile-activity {
+    color: white;
+    background-color: #c01c28;
+    font-weight: bold;
+    padding: 2px 10px;
+    border-bottom-left-radius: 4px;
+}
+.mp-tile-alert {
+    outline: 3px solid #e01b24;
+    outline-offset: -3px;
 }
 .mp-tile-status {
     color: white;
@@ -81,6 +95,9 @@ struct State {
     /// Bumped on every connect, so late answers or frames from an earlier
     /// connection cannot change what is shown for a newer one.
     generation: Cell<u64>,
+    alerts: OnceCell<Rc<Alerts>>,
+    /// What cameras with alerts on currently detect, for their tiles.
+    activity: RefCell<HashMap<String, alerts::Kind>>,
 }
 
 /// The centered message shown instead of the video.
@@ -198,6 +215,8 @@ pub fn build_main_window(app: &gtk::Application, initial: Option<&str>) {
         player: RefCell::default(),
         streams: StreamCache::default(),
         generation: Cell::new(0),
+        alerts: OnceCell::new(),
+        activity: RefCell::default(),
     });
     state.view.add_named(&state.picture, Some("video"));
     state.view.add_named(&state.message.widget, Some("message"));
@@ -244,6 +263,31 @@ pub fn build_main_window(app: &gtk::Application, initial: Option<&str>) {
         .child(&paned)
         .build();
     let _ = state.window.set(window.clone());
+
+    let on_activity: alerts::ActivityCallback = {
+        let state = Rc::downgrade(&state);
+        Rc::new(move |id: &str, kind: Option<alerts::Kind>| {
+            if let Some(state) = state.upgrade() {
+                state.set_activity(id, kind);
+            }
+        })
+    };
+    let _ = state.alerts.set(Alerts::new(app, on_activity));
+    // Clicking a notification opens that camera.
+    let open_camera = gio::SimpleAction::new("open-camera", Some(glib::VariantTy::STRING));
+    open_camera.connect_activate({
+        let state = Rc::downgrade(&state);
+        move |_, parameter| {
+            let Some(state) = state.upgrade() else { return };
+            if let Some(id) = parameter.and_then(|p| p.get::<String>()) {
+                if state.camera(&id).is_some() {
+                    state.show_single(&id);
+                }
+            }
+            state.window().present();
+        }
+    });
+    app.add_action(&open_camera);
 
     add.connect_clicked({
         let state = state.clone();
@@ -362,6 +406,13 @@ impl State {
             Event::Add(device) => self.add_discovered(&device),
             Event::EditLogin(id) => self.edit_login(&id),
             Event::Settings(id) => self.open_settings(&id),
+            Event::SetAlerts(id, on) => {
+                let Some(camera) = self.camera(&id) else { return };
+                self.config.borrow_mut().upsert(SavedCamera { alerts: on, ..camera });
+                self.save_config();
+                self.rebuild_grid(None);
+                self.refresh_sidebar();
+            }
             Event::Remove(id) => self.confirm_remove(&id),
             Event::Scanned(devices) => {
                 let changed = self.config.borrow_mut().update_from_discovery(&devices);
@@ -528,7 +579,7 @@ impl State {
         for (i, camera) in cameras.into_iter().enumerate() {
             let reusable = old
                 .iter()
-                .position(|t| *t.camera() == camera && Some(camera.id.as_str()) != restart);
+                .position(|t| t.camera().same_connection(&camera) && Some(camera.id.as_str()) != restart);
             let tile = match reusable {
                 Some(index) => old.swap_remove(index),
                 None => {
@@ -544,6 +595,10 @@ impl State {
         }
         drop(old); // Removed or changed cameras: dropping a tile stops it.
         *self.tiles.borrow_mut() = tiles;
+        let cameras = self.config.borrow().cameras.clone();
+        if let Some(alerts) = self.alerts.get() {
+            alerts.sync(&cameras, restart);
+        }
         if self.mode.get() == Mode::Grid {
             self.show_grid();
         }
@@ -566,7 +621,20 @@ impl State {
                 }
             })
         };
-        Tile::new(camera, self.streams.clone(), on_problem, on_open)
+        let activity = self.activity.borrow().get(&camera.id).copied();
+        let tile = Tile::new(camera, self.streams.clone(), on_problem, on_open);
+        tile.set_activity(activity.map(alerts::Kind::label));
+        tile
+    }
+
+    fn set_activity(&self, id: &str, kind: Option<alerts::Kind>) {
+        match kind {
+            Some(kind) => self.activity.borrow_mut().insert(id.to_string(), kind),
+            None => self.activity.borrow_mut().remove(id),
+        };
+        if let Some(tile) = self.tiles.borrow().iter().find(|t| t.camera().id == id) {
+            tile.set_activity(kind.map(alerts::Kind::label));
+        }
     }
 
     /// Play a URI given on the command line, without saving it.
@@ -642,6 +710,7 @@ impl State {
                 device_url: device.device_service_url().map(String::from),
                 rtsp_url: None,
                 tls_fingerprint: None,
+                alerts: false,
             };
             state.save_camera(camera, Some(fields.password), handle);
         });
@@ -701,6 +770,7 @@ impl State {
                     if updated.host == camera.host {
                         updated.tls_fingerprint = camera.tls_fingerprint.clone();
                     }
+                    updated.alerts = camera.alerts;
                     state.save_camera(updated, password, handle)
                 }
                 Err(message) => handle.set_error(&message),
@@ -898,6 +968,7 @@ fn camera_from_fields(id: String, fields: Fields) -> Result<(SavedCamera, Option
         device_url: None,
         rtsp_url,
         tls_fingerprint: None,
+        alerts: false,
     };
     Ok((camera, password))
 }

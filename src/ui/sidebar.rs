@@ -18,6 +18,8 @@ pub enum Event {
     Add(DiscoveredDevice),
     EditLogin(String),
     Settings(String),
+    /// Turn motion alerts on or off for a saved camera.
+    SetAlerts(String, bool),
     Remove(String),
     /// A network scan finished.
     Scanned(Vec<DiscoveredDevice>),
@@ -249,6 +251,25 @@ impl Sidebar {
             });
             menu.append(&button);
         }
+        let alerts = gtk::CheckButton::builder()
+            .label("Motion alerts")
+            .active(camera.alerts)
+            .tooltip_text("Notify about motion, people and doorbell rings")
+            .margin_start(6)
+            .margin_end(6)
+            .build();
+        {
+            let inner = Rc::downgrade(&self.inner);
+            let (id, popover) = (camera.id.clone(), popover.clone());
+            alerts.connect_toggled(move |check| {
+                popover.popdown();
+                if let Some(inner) = inner.upgrade() {
+                    (inner.on_event)(Event::SetAlerts(id.clone(), check.is_active()));
+                }
+            });
+        }
+        menu.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
+        menu.append(&alerts);
         let menu_button = gtk::MenuButton::builder()
             .icon_name("view-more-symbolic")
             .tooltip_text("Camera options")

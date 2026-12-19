@@ -102,6 +102,7 @@ mod tests {
             device_url: Some(format!("http://{host}:8000/onvif/device_service")),
             rtsp_url: None,
             tls_fingerprint: None,
+            alerts: false,
         }
     }
 

@@ -34,6 +34,8 @@ struct Inner {
     status: gtk::Box,
     spinner: gtk::Spinner,
     status_label: gtk::Label,
+    /// Shows what the camera detects (motion, person, ...), if alerts are on.
+    activity: gtk::Label,
     player: RefCell<Option<Player>>,
     /// Bumped on every start/stop, so callbacks from an older attempt are ignored.
     generation: Cell<u64>,
@@ -79,6 +81,13 @@ impl Tile {
             .vexpand(true)
             .tooltip_text(format!("{} ({}). Double-click to open.", camera.name, camera.host))
             .build();
+        let activity = gtk::Label::builder()
+            .halign(gtk::Align::End)
+            .valign(gtk::Align::Start)
+            .visible(false)
+            .css_classes(["mp-tile-activity"])
+            .build();
+        widget.add_overlay(&activity);
         widget.add_overlay(&status);
         widget.add_overlay(&name);
 
@@ -97,6 +106,7 @@ impl Tile {
             status,
             spinner,
             status_label,
+            activity,
             player: RefCell::default(),
             generation: Cell::new(0),
             retry: RefCell::default(),
@@ -115,6 +125,18 @@ impl Tile {
     pub fn start(&self) {
         self.inner.failures.set(0);
         Inner::start(&self.inner);
+    }
+
+    /// Show what the camera currently detects, or nothing.
+    pub fn set_activity(&self, text: Option<&str>) {
+        let label = &self.inner.activity;
+        label.set_label(text.unwrap_or_default());
+        label.set_visible(text.is_some());
+        if text.is_some() {
+            self.widget.add_css_class("mp-tile-alert");
+        } else {
+            self.widget.remove_css_class("mp-tile-alert");
+        }
     }
 
     pub fn stop(&self) {
