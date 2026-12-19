@@ -4,6 +4,11 @@ version = "0.1.0"
 edition = "2021"
 description = "Lookout: live view, motion alerts and settings for IP cameras on Linux"
 license = "MIT"
+authors = ["Steve Meuse"]
+repository = "https://github.com/stevemeuse/lookout"
+readme = "README.md"
+keywords = ["onvif", "reolink", "ip-camera", "gtk4", "gstreamer"]
+categories = ["multimedia::video", "gui"]
 
 [dependencies]
 gtk = { package = "gtk4", version = "0.10", features = ["v4_14"] }

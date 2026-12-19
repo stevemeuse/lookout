@@ -1,0 +1,144 @@
+# Lookout
+
+A Linux desktop client for IP cameras: live view of one camera or a grid of
+up to nine, ONVIF discovery, motion alerts, camera settings, and pan/tilt/zoom
+controls. Built with Rust, GTK4 and GStreamer, with hardware decoding on NVIDIA
+GPUs.
+
+Lookout started with Reolink cameras and doorbells and works with other ONVIF
+cameras too. It runs on Linux only.
+
+## Features
+
+- **Discovery**: finds ONVIF cameras on the local network (WS-Discovery) and
+  keeps following them when their IP address changes.
+- **Live view**: one camera, or a grid of up to 3×3. Grid tiles play the
+  substream and single view plays the main stream. Tiles reconnect on their
+  own.
+- **Hardware decoding**: H.264/H.265 through NVDEC. All streams share one CUDA
+  context, so nine cameras use about 290 MB of GPU memory. If there's no
+  NVIDIA GPU, Lookout decodes in software.
+- **Motion alerts**: ONVIF event subscriptions. A tile gets a red outline while
+  something is detected, and you get a desktop notification that opens the
+  camera when clicked.
+- **Camera settings**: on Reolink cameras, encoding, image and other settings
+  through Reolink's web API, with a window built from the ranges each camera
+  reports. Other cameras get ONVIF image settings (brightness, contrast,
+  saturation, sharpness, IR cut filter).
+- **Pan/tilt/zoom/focus**: on Reolink cameras that have them, including
+  presets.
+- **Camera names**: uses the name set on each camera, unless you renamed it in
+  Lookout.
+- **Credentials**: passwords are stored in the system keyring (Secret Service),
+  never in plain text.
+
+## Tested cameras
+
+| Camera | Live view | Settings | Notes |
+| --- | --- | --- | --- |
+| Reolink RLC-810A | ✓ | Reolink web API | |
+| Reolink E1 Zoom | ✓ | Reolink web API | pan/tilt/zoom/focus, presets |
+| Reolink Video Doorbell | ✓ | ONVIF image settings | ONVIF and RTSP only; rings arrive as motion events |
+| TP-Link Tapo C121 | ✓ | ONVIF image settings | ONVIF on port 2020 |
+
+Other ONVIF Profile S cameras should work for live view and motion alerts.
+Reports of other models are welcome.
+
+## Requirements
+
+Lookout is developed on Ubuntu 24.04 / Linux Mint 22 on X11 with an NVIDIA GPU.
+Other recent distributions with GTK 4.14+ and GStreamer 1.24+ should work.
+
+Build dependencies (Debian/Ubuntu):
+
+```sh
+sudo apt install build-essential pkg-config libgtk-4-dev libgstreamer1.0-dev \
+    libgstreamer-plugins-base1.0-dev libgstreamer-plugins-bad1.0-dev \
+    libsecret-1-dev libssl-dev
+```
+
+Runtime GStreamer plugins:
+
+```sh
+sudo apt install gstreamer1.0-plugins-base gstreamer1.0-plugins-good \
+    gstreamer1.0-plugins-bad gstreamer1.0-libav gstreamer1.0-gl
+```
+
+You also need a Rust toolchain ([rustup](https://rustup.rs)). The GTK4 video
+sink (`gtk4paintablesink`) is built into Lookout, so you don't need to install
+it separately.
+
+## Build and run
+
+```sh
+cargo build --release
+./target/release/lookout
+```
+
+Use **Main ▸ Scan network** to find cameras, or **Add camera** (Ctrl+N) to add
+one by address. You can also open a camera or stream straight from the command
+line:
+
+```sh
+lookout 192.0.2.10                       # a saved camera, or a new one
+lookout rtsp://192.0.2.10:554/stream1    # any stream URI, played as given
+```
+
+### Keyboard shortcuts
+
+| Key | Action |
+| --- | --- |
+| Ctrl+1 / Ctrl+2 | Grid / single camera |
+| Escape | Back to the grid |
+| Ctrl+B | Show or hide the camera list |
+| Ctrl+N | Add a camera |
+| Ctrl+Shift+R | Reconnect |
+| Ctrl+Q | Quit |
+
+### Command-line tools
+
+```
+lookout --discover                 list the ONVIF cameras on the network
+lookout --probe <IP|URL> [user]    what a camera reports over ONVIF
+                                   (password in LOOKOUT_PASSWORD)
+lookout --reolink <camera> <GetCommand> [JSON] [--range]
+                                   read a setting with Reolink's web API
+lookout --events <camera> [seconds]
+                                   list a camera's events as they arrive
+lookout --imaging <camera>         a camera's ONVIF image settings
+```
+
+`<camera>` is a saved camera's IP address, name or id. These tools only read
+from the camera: they never change its settings.
+
+### Environment variables
+
+- `LOOKOUT_HWDEC=0` turns off hardware decoding.
+- `XDG_CONFIG_HOME` moves the config folder, which is handy for testing
+  without touching your real camera list.
+
+## Files
+
+- `~/.config/lookout/cameras.toml`: saved cameras (no passwords)
+- `~/.config/lookout/settings.toml`: theme, window size and last view
+- Passwords: the system keyring, schema `io.github.lookout.Camera`
+
+## Security notes
+
+- Reolink's web API runs over HTTPS. Lookout pins each camera's certificate
+  the first time it connects and refuses to talk to it if the certificate
+  changes. Reolink cameras ship with largely identical certificates, though,
+  so pinning is weak protection against an active attacker on your network.
+  The encryption still stops passive eavesdropping.
+- ONVIF and RTSP are unencrypted protocols. Keep your cameras on a trusted
+  network.
+
+## Not done yet
+
+- Playing back clips stored on a camera's SD card
+- Doorbell rings (Reolink sends these over its own protocol) and two-way audio
+- `.deb` packaging
+
+## License
+
+[MIT](LICENSE)
