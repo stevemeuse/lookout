@@ -44,7 +44,21 @@ cameras too. It runs on Linux only.
 Other ONVIF Profile S cameras should work for live view and motion alerts.
 Reports of other models are welcome.
 
-## Requirements
+## Install
+
+Packages for Debian/Ubuntu/Mint, Fedora and Arch are on the
+[releases page](https://github.com/stevemeuse/lookout/releases):
+
+| Distribution | Package | Install |
+| --- | --- | --- |
+| Debian, Ubuntu 24.04+, Linux Mint 22+ | `lookout_<version>-1_amd64.deb` | `sudo apt install ./lookout_*_amd64.deb` |
+| Fedora | `lookout-<version>-1.fc<N>.x86_64.rpm` | `sudo dnf install ./lookout-*.x86_64.rpm` |
+| Arch and derivatives | `lookout-<version>-1-x86_64.pkg.tar.zst` | `sudo pacman -U lookout-*.pkg.tar.zst` |
+
+The packages pull in the GStreamer plugins Lookout needs. On Fedora, H.265
+cameras need `gstreamer1-plugin-libav` from RPM Fusion.
+
+## Building from source
 
 Lookout is developed on Ubuntu 24.04 / Linux Mint 22 on X11 with an NVIDIA GPU.
 Other recent distributions with GTK 4.14+ and GStreamer 1.24+ should work.
@@ -137,7 +151,6 @@ from the camera: they never change its settings.
 
 - Playing back clips stored on a camera's SD card
 - Doorbell rings (Reolink sends these over its own protocol) and two-way audio
-- `.deb` packaging
 
 ## License
 

@@ -1,0 +1,39 @@
+# Maintainer: Steve Meuse <18747184+stevemeuse@users.noreply.github.com>
+pkgname=lookout
+pkgver=0.1.0
+pkgrel=1
+pkgdesc="Live view, motion alerts and settings for IP cameras"
+arch=('x86_64')
+url="https://github.com/stevemeuse/lookout"
+license=('MIT')
+depends=('gtk4' 'glib2' 'pango' 'graphene' 'gstreamer' 'gst-plugins-base-libs'
+         'gst-plugins-base' 'gst-plugins-good' 'gst-plugins-bad' 'libsecret'
+         'openssl' 'gcc-libs' 'glibc')
+makedepends=('cargo')
+optdepends=('gst-libav: software decoding without an NVIDIA GPU'
+            'gnome-keyring: a Secret Service provider for camera passwords')
+options=('!lto' '!debug')
+source=("$pkgname-$pkgver.tar.gz::$url/archive/refs/tags/v$pkgver.tar.gz")
+sha256sums=('SKIP')
+
+prepare() {
+  cd "$pkgname-$pkgver"
+  export RUSTUP_TOOLCHAIN=stable
+  cargo fetch --locked --target "$(rustc -vV | sed -n 's/host: //p')"
+}
+
+build() {
+  cd "$pkgname-$pkgver"
+  export RUSTUP_TOOLCHAIN=stable
+  cargo build --frozen --release
+}
+
+package() {
+  cd "$pkgname-$pkgver"
+  install -Dm755 target/release/lookout "$pkgdir/usr/bin/lookout"
+  install -Dm644 data/io.github.stevemeuse.Lookout.desktop -t "$pkgdir/usr/share/applications/"
+  install -Dm644 data/io.github.stevemeuse.Lookout.metainfo.xml -t "$pkgdir/usr/share/metainfo/"
+  install -Dm644 data/io.github.stevemeuse.Lookout.svg -t "$pkgdir/usr/share/icons/hicolor/scalable/apps/"
+  install -Dm644 LICENSE -t "$pkgdir/usr/share/licenses/$pkgname/"
+  install -Dm644 README.md -t "$pkgdir/usr/share/doc/$pkgname/"
+}

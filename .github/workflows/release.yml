@@ -1,0 +1,128 @@
+# Builds .deb (Ubuntu 24.04 = Mint 22), .rpm (Fedora) and .pkg.tar.zst (Arch),
+# installs each one in its distro and runs it. A pushed tag v<version> then
+# publishes them as a GitHub release; a manual run only builds and tests.
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  deb:
+    name: Debian / Ubuntu / Mint (.deb)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - name: Build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends build-essential pkg-config \
+            libgtk-4-dev libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev \
+            libgstreamer-plugins-bad1.0-dev libsecret-1-dev libssl-dev
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Install cargo-deb
+        run: cargo install cargo-deb --locked
+      - name: Test
+        run: cargo test --locked
+      - name: Build package
+        run: cargo deb --locked
+      - name: Install and run
+        run: |
+          sudo apt-get install -y ./target/debian/lookout_*.deb
+          lookout --version
+          test -f /usr/share/applications/io.github.stevemeuse.Lookout.desktop
+      - uses: actions/upload-artifact@v7
+        with:
+          name: deb
+          path: target/debian/lookout_*.deb
+
+  rpm:
+    name: Fedora (.rpm)
+    runs-on: ubuntu-latest
+    container: fedora:latest
+    steps:
+      - name: Tools
+        run: dnf install -y git rpm-build "dnf-command(builddep)"
+      - uses: actions/checkout@v7
+      - name: Build dependencies
+        run: dnf builddep -y packaging/fedora/lookout.spec
+      - name: Build package
+        run: |
+          git config --global --add safe.directory "$PWD"
+          version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+          grep -q "^Version: *$version\$" packaging/fedora/lookout.spec
+          mkdir -p ~/rpmbuild/SOURCES
+          git archive --prefix="lookout-$version/" -o ~/rpmbuild/SOURCES/lookout-$version.tar.gz HEAD
+          rpmbuild -bb packaging/fedora/lookout.spec
+      - name: Install and run
+        run: |
+          dnf install -y ~/rpmbuild/RPMS/x86_64/lookout-*.rpm
+          lookout --version
+      - uses: actions/upload-artifact@v7
+        with:
+          name: rpm
+          path: ~/rpmbuild/RPMS/x86_64/lookout-*.rpm
+
+  arch:
+    name: Arch (.pkg.tar.zst)
+    runs-on: ubuntu-latest
+    container: archlinux:latest
+    steps:
+      - name: Tools
+        run: pacman -Syu --noconfirm --needed base-devel git
+      - uses: actions/checkout@v7
+      - name: Build package
+        run: |
+          git config --global --add safe.directory "$PWD"
+          version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+          grep -q "^pkgver=$version\$" packaging/arch/PKGBUILD
+          (source packaging/arch/PKGBUILD && pacman -S --noconfirm --needed "${depends[@]}" "${makedepends[@]}")
+          # The release tarball, made from this checkout (makepkg uses it as is).
+          git archive --prefix="lookout-$version/" -o "packaging/arch/lookout-$version.tar.gz" HEAD
+          useradd -m builder
+          chown -R builder packaging/arch
+          su builder -c "cd packaging/arch && makepkg --noconfirm"
+      - name: Install and run
+        run: |
+          pacman -U --noconfirm packaging/arch/lookout-*.pkg.tar.zst
+          lookout --version
+      - uses: actions/upload-artifact@v7
+        with:
+          name: arch
+          path: packaging/arch/lookout-*.pkg.tar.zst
+
+  release:
+    name: Publish release
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [deb, rpm, arch]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Check the tag matches Cargo.toml
+        run: |
+          version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+          test "v$version" = "$GITHUB_REF_NAME"
+      - name: PKGBUILD with the tag tarball's checksum
+        run: |
+          curl -fsSL -o src.tar.gz "https://github.com/$GITHUB_REPOSITORY/archive/refs/tags/$GITHUB_REF_NAME.tar.gz"
+          sum=$(sha256sum src.tar.gz | cut -d' ' -f1)
+          sed "s/^sha256sums=('SKIP')/sha256sums=('$sum')/" packaging/arch/PKGBUILD > dist/PKGBUILD
+      - name: Checksums
+        run: cd dist && sha256sum * > SHA256SUMS && cat SHA256SUMS
+      - name: Create release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" dist/* \
+            --title "Lookout ${GITHUB_REF_NAME#v}" \
+            --notes-file packaging/release-notes.md

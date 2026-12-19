@@ -1075,7 +1075,7 @@ impl State {
                 "Live view, motion alerts and settings for IP cameras on Linux: \
                  Reolink cameras and doorbells, and other ONVIF cameras.",
             )
-            .logo_icon_name("camera-web")
+            .logo_icon_name(crate::APP_ID)
             .license_type(gtk::License::MitX11)
             .build()
             .present();

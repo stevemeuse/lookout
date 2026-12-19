@@ -1,0 +1,14 @@
+[Desktop Entry]
+Type=Application
+Name=Lookout
+GenericName=IP Camera Viewer
+Comment=Live view, motion alerts and settings for IP cameras
+Exec=lookout %U
+Icon=io.github.stevemeuse.Lookout
+Terminal=false
+Categories=AudioVideo;Video;Player;
+Keywords=camera;cctv;onvif;reolink;rtsp;doorbell;security;
+StartupNotify=true
+StartupWMClass=lookout
+DBusActivatable=false
+SingleMainWindow=true

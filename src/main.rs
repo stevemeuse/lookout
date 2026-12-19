@@ -34,7 +34,7 @@ usage: lookout [camera IP | stream URI]
 LOOKOUT_HWDEC=0 turns off hardware video decoding.
 ";
 
-const APP_ID: &str = "io.github.lookout.Lookout";
+pub const APP_ID: &str = "io.github.stevemeuse.Lookout";
 
 fn main() -> anyhow::Result<()> {
     // Before anything reads the camera list.
@@ -91,6 +91,8 @@ fn main() -> anyhow::Result<()> {
             window.present();
             return;
         }
+        // The installed icon (data/), named after the app id.
+        gtk::Window::set_default_icon_name(APP_ID);
         ui::build_main_window(app, initial.as_deref())
     });
     // GTK must not parse our arguments.

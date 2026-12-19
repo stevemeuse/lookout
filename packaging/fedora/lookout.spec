@@ -1,0 +1,67 @@
+# Built by .github/workflows/release.yml from `git archive` of the tag:
+#   rpmbuild -bb --define "_sourcedir $PWD" packaging/fedora/lookout.spec
+# cargo fetches crates over the network, so this is not for offline builders (mock/Koji).
+%global debug_package %{nil}
+
+Name:           lookout
+Version:        0.1.0
+Release:        1%{?dist}
+Summary:        Live view, motion alerts and settings for IP cameras
+License:        MIT
+URL:            https://github.com/stevemeuse/lookout
+Source0:        lookout-%{version}.tar.gz
+
+BuildRequires:  cargo
+BuildRequires:  rust
+BuildRequires:  gcc
+BuildRequires:  pkgconfig(gtk4)
+BuildRequires:  pkgconfig(gstreamer-1.0)
+BuildRequires:  pkgconfig(gstreamer-video-1.0)
+BuildRequires:  pkgconfig(gstreamer-gl-1.0)
+BuildRequires:  pkgconfig(libsecret-1)
+BuildRequires:  pkgconfig(openssl)
+BuildRequires:  desktop-file-utils
+BuildRequires:  libappstream-glib
+
+# Library dependencies are found automatically; these are GStreamer plugins.
+# rtspsrc is in -good; h264parse/h265parse and NVDEC (nvcodec) are in -bad.
+Requires:       gstreamer1-plugins-base
+Requires:       gstreamer1-plugins-good
+Requires:       gstreamer1-plugins-bad-free
+# Software H.264 decoding without an NVIDIA GPU. RPM Fusion's gstreamer1-libav
+# adds H.265 as well.
+Recommends:     gstreamer1-plugin-openh264
+Recommends:     gstreamer1-plugin-libav
+
+%description
+Lookout is a Linux desktop client for IP cameras: ONVIF discovery, live view
+of one camera or a grid of up to nine with hardware decoding on NVIDIA GPUs,
+motion alerts, camera settings and pan/tilt/zoom for Reolink cameras.
+
+%prep
+%autosetup -n lookout-%{version}
+
+%build
+cargo build --release --locked
+
+%install
+install -Dm755 target/release/lookout %{buildroot}%{_bindir}/lookout
+install -Dm644 data/io.github.stevemeuse.Lookout.desktop %{buildroot}%{_datadir}/applications/io.github.stevemeuse.Lookout.desktop
+install -Dm644 data/io.github.stevemeuse.Lookout.metainfo.xml %{buildroot}%{_metainfodir}/io.github.stevemeuse.Lookout.metainfo.xml
+install -Dm644 data/io.github.stevemeuse.Lookout.svg %{buildroot}%{_datadir}/icons/hicolor/scalable/apps/io.github.stevemeuse.Lookout.svg
+
+%check
+desktop-file-validate %{buildroot}%{_datadir}/applications/io.github.stevemeuse.Lookout.desktop
+appstream-util validate-relax --nonet %{buildroot}%{_metainfodir}/io.github.stevemeuse.Lookout.metainfo.xml
+
+%files
+%license LICENSE
+%doc README.md
+%{_bindir}/lookout
+%{_datadir}/applications/io.github.stevemeuse.Lookout.desktop
+%{_metainfodir}/io.github.stevemeuse.Lookout.metainfo.xml
+%{_datadir}/icons/hicolor/scalable/apps/io.github.stevemeuse.Lookout.svg
+
+%changelog
+* Sat Dec 19 2026 Steve Meuse <18747184+stevemeuse@users.noreply.github.com> - 0.1.0-1
+- First release

@@ -2,7 +2,7 @@
 name = "lookout"
 version = "0.1.0"
 edition = "2021"
-description = "Lookout: live view, motion alerts and settings for IP cameras on Linux"
+description = "Live view, motion alerts and settings for IP cameras on Linux"
 license = "MIT"
 authors = ["Steve Meuse"]
 repository = "https://github.com/stevemeuse/lookout"
@@ -33,3 +33,29 @@ async-channel = "2"
 [profile.release]
 lto = "thin"
 codegen-units = 1
+
+# `cargo deb` (Debian, Ubuntu, Mint). Library dependencies come from $auto.
+[package.metadata.deb]
+name = "lookout"
+maintainer = "Steve Meuse <18747184+stevemeuse@users.noreply.github.com>"
+copyright = "2026 Steve Meuse"
+license-file = ["LICENSE", "0"]
+section = "video"
+priority = "optional"
+extended-description = """\
+Lookout is a Linux desktop client for IP cameras: ONVIF discovery, live \
+view of one camera or a grid of up to nine with hardware decoding on NVIDIA \
+GPUs, motion alerts, camera settings and pan/tilt/zoom for Reolink cameras."""
+# rtspsrc is in -good; h264parse/h265parse and NVDEC (nvcodec) are in -bad.
+depends = "$auto, gstreamer1.0-plugins-base, gstreamer1.0-plugins-good, gstreamer1.0-plugins-bad"
+# Software decoding when there is no NVIDIA GPU.
+recommends = "gstreamer1.0-libav"
+suggests = "gnome-keyring"
+changelog = "packaging/debian/changelog"
+assets = [
+    ["target/release/lookout", "usr/bin/", "755"],
+    ["data/io.github.stevemeuse.Lookout.desktop", "usr/share/applications/", "644"],
+    ["data/io.github.stevemeuse.Lookout.metainfo.xml", "usr/share/metainfo/", "644"],
+    ["data/io.github.stevemeuse.Lookout.svg", "usr/share/icons/hicolor/scalable/apps/", "644"],
+    ["README.md", "usr/share/doc/lookout/", "644"],
+]

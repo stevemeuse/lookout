@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>io.github.stevemeuse.Lookout</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>MIT</project_license>
+  <name>Lookout</name>
+  <summary>Live view, motion alerts and settings for IP cameras</summary>
+  <developer id="io.github.stevemeuse">
+    <name>Steve Meuse</name>
+  </developer>
+  <description>
+    <p>
+      Lookout is a Linux desktop client for IP cameras. It finds ONVIF cameras
+      on the local network and shows one camera or a grid of up to nine, with
+      hardware decoding on NVIDIA GPUs.
+    </p>
+    <ul>
+      <li>ONVIF discovery that follows cameras across IP address changes</li>
+      <li>Single and grid views, substreams in the grid and the main stream in single view</li>
+      <li>Motion alerts with desktop notifications</li>
+      <li>Camera settings through Reolink's web API, or ONVIF image settings</li>
+      <li>Pan, tilt, zoom, focus and presets on Reolink cameras</li>
+      <li>Passwords kept in the system keyring</li>
+    </ul>
+  </description>
+  <launchable type="desktop-id">io.github.stevemeuse.Lookout.desktop</launchable>
+  <url type="homepage">https://github.com/stevemeuse/lookout</url>
+  <url type="bugtracker">https://github.com/stevemeuse/lookout/issues</url>
+  <provides>
+    <binary>lookout</binary>
+  </provides>
+  <content_rating type="oars-1.1"/>
+  <releases>
+    <release version="0.1.0" date="2026-12-19">
+      <description>
+        <p>First release.</p>
+      </description>
+    </release>
+  </releases>
+</component>
