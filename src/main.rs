@@ -2,11 +2,11 @@ mod camera;
 mod config;
 mod discovery;
 mod https;
+mod migrate;
 mod onvif;
 mod onvif_events;
 mod onvif_imaging;
 mod ptz;
-mod migrate;
 mod reolink;
 mod reolink_api;
 mod secrets;
@@ -103,7 +103,9 @@ fn main() -> anyhow::Result<()> {
 fn print_discovered() -> anyhow::Result<()> {
     let devices = discovery::discover(discovery::DEFAULT_TIMEOUT)?;
     if devices.is_empty() {
-        println!("No ONVIF cameras answered. Check that ONVIF is turned on in each camera's network settings.");
+        println!(
+            "No ONVIF cameras answered. Check that ONVIF is turned on in each camera's network settings."
+        );
     }
     for d in &devices {
         println!(
@@ -127,11 +129,8 @@ fn print_probe() -> anyhow::Result<()> {
         password: std::env::var("LOOKOUT_PASSWORD").unwrap_or_default(),
     };
     // A bare IP is assumed to be a Reolink camera (ONVIF on port 8000).
-    let url = if target.contains("://") {
-        target
-    } else {
-        format!("http://{target}:8000/onvif/device_service")
-    };
+    let url =
+        if target.contains("://") { target } else { format!("http://{target}:8000/onvif/device_service") };
     let streams = onvif::get_streams(&url, &credentials)?;
     let i = &streams.info;
     println!("{} {}  firmware {}  serial {}", i.manufacturer, i.model, i.firmware, i.serial);
@@ -146,7 +145,8 @@ fn print_probe() -> anyhow::Result<()> {
 
 fn print_reolink() -> anyhow::Result<()> {
     use anyhow::{bail, Context};
-    let usage = "usage: lookout --reolink <saved camera's IP, name or id> <GetCommand> [JSON param] [--range]";
+    let usage =
+        "usage: lookout --reolink <saved camera's IP, name or id> <GetCommand> [JSON param] [--range]";
     let args: Vec<String> = std::env::args().skip(2).collect();
     let with_range = args.iter().any(|a| a == "--range");
     let args: Vec<&String> = args.iter().filter(|a| *a != "--range").collect();
@@ -239,7 +239,9 @@ fn print_events() -> anyhow::Result<()> {
 
 fn print_imaging() -> anyhow::Result<()> {
     let args: Vec<String> = std::env::args().skip(2).collect();
-    let Some(target) = args.first() else { anyhow::bail!("usage: lookout --imaging <saved camera's IP, name or id>") };
+    let Some(target) = args.first() else {
+        anyhow::bail!("usage: lookout --imaging <saved camera's IP, name or id>")
+    };
     let (camera, credentials) = saved_camera(target)?;
     let imaging = onvif_imaging::Target::connect(&camera.onvif_url(), &credentials)?.read()?;
     println!("{}: ONVIF imaging settings", camera.name);

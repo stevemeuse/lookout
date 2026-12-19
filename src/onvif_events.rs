@@ -76,10 +76,11 @@ impl Subscription {
             "<tev:CreatePullPointSubscription><tev:InitialTerminationTime>PT{LIFETIME_SECS}S\
              </tev:InitialTerminationTime></tev:CreatePullPointSubscription>"
         );
-        let action = "http://www.onvif.org/ver10/events/wsdl/EventPortType/CreatePullPointSubscriptionRequest";
+        let action =
+            "http://www.onvif.org/ver10/events/wsdl/EventPortType/CreatePullPointSubscriptionRequest";
         let reply = client.call_with_headers(&events_url, &body, true, &addressing(action, &events_url))?;
-        let address = parse_subscription_address(&reply)
-            .context("the camera did not return a subscription address")?;
+        let address =
+            parse_subscription_address(&reply).context("the camera did not return a subscription address")?;
         Ok(Self { client, address, pulls_since_renew: 0, unsubscribed: false })
     }
 
@@ -95,12 +96,15 @@ impl Subscription {
             PULL_WAIT.as_secs()
         );
         let action = "http://www.onvif.org/ver10/events/wsdl/PullPointSubscription/PullMessagesRequest";
-        let reply = self.client.call_with_headers(&self.address, &body, true, &addressing(action, &self.address))?;
+        let reply =
+            self.client.call_with_headers(&self.address, &body, true, &addressing(action, &self.address))?;
         Ok(parse_events(&reply))
     }
 
     fn renew(&mut self) -> Result<()> {
-        let body = format!("<wsnt:Renew><wsnt:TerminationTime>PT{LIFETIME_SECS}S</wsnt:TerminationTime></wsnt:Renew>");
+        let body = format!(
+            "<wsnt:Renew><wsnt:TerminationTime>PT{LIFETIME_SECS}S</wsnt:TerminationTime></wsnt:Renew>"
+        );
         let action = "http://docs.oasis-open.org/wsn/bw-2/SubscriptionManager/RenewRequest";
         self.client
             .call_with_headers(&self.address, &body, true, &addressing(action, &self.address))
@@ -137,7 +141,12 @@ pub fn topics(device_url: &str, credentials: &Credentials) -> Result<Vec<String>
     client.sync_clock(device_url);
     let events_url = event_service_url(&client, device_url)?;
     let action = "http://www.onvif.org/ver10/events/wsdl/EventPortType/GetEventPropertiesRequest";
-    let reply = client.call_with_headers(&events_url, "<tev:GetEventProperties/>", true, &addressing(action, &events_url))?;
+    let reply = client.call_with_headers(
+        &events_url,
+        "<tev:GetEventProperties/>",
+        true,
+        &addressing(action, &events_url),
+    )?;
     Ok(parse_topics(&reply))
 }
 
@@ -145,17 +154,11 @@ fn event_service_url(client: &Client, device_url: &str) -> Result<String> {
     let reply = client.call(device_url, GET_EVENTS_CAPABILITIES, true)?;
     let doc = roxmltree::Document::parse(&reply).context("the camera sent invalid XML")?;
     let events = descendant(doc.root(), "Events").context("the camera has no event service")?;
-    text_at(events, &["XAddr"])
-        .filter(|x| !x.is_empty())
-        .context("the camera has no event service address")
+    text_at(events, &["XAddr"]).filter(|x| !x.is_empty()).context("the camera has no event service address")
 }
 
 fn addressing(action: &str, to: &str) -> String {
-    format!(
-        "<wsa:Action>{}</wsa:Action><wsa:To>{}</wsa:To>",
-        xml_escape(action),
-        xml_escape(to)
-    )
+    format!("<wsa:Action>{}</wsa:Action><wsa:To>{}</wsa:To>", xml_escape(action), xml_escape(to))
 }
 
 fn parse_subscription_address(xml: &str) -> Option<String> {
@@ -179,7 +182,9 @@ fn parse_events(xml: &str) -> Vec<Event> {
                     .map(|s| {
                         s.children()
                             .filter(|n| n.tag_name().name() == "SimpleItem")
-                            .filter_map(|n| Some((n.attribute("Name")?.to_string(), n.attribute("Value")?.to_string())))
+                            .filter_map(|n| {
+                                Some((n.attribute("Name")?.to_string(), n.attribute("Value")?.to_string()))
+                            })
                             .collect()
                     })
                     .unwrap_or_default()
@@ -211,9 +216,7 @@ fn collect_topics(node: Node, path: &mut Vec<String>, out: &mut Vec<String>) {
             continue;
         }
         path.push(element.tag_name().name().to_string());
-        let is_topic = element
-            .attributes()
-            .any(|a| a.name() == "topic" && a.value() == "true");
+        let is_topic = element.attributes().any(|a| a.name() == "topic" && a.value() == "true");
         if is_topic {
             out.push(path.join("/"));
         }

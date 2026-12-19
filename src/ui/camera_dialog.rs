@@ -86,18 +86,10 @@ pub fn show(parent: &impl IsA<gtk::Window>, options: Options, on_save: impl Fn(F
         grid.attach(field, 1, row as i32, 1, 1);
     }
 
-    let error = gtk::Label::builder()
-        .wrap(true)
-        .xalign(0.0)
-        .visible(false)
-        .css_classes(["error"])
-        .build();
+    let error = gtk::Label::builder().wrap(true).xalign(0.0).visible(false).css_classes(["error"]).build();
     let spinner = gtk::Spinner::builder().visible(false).build();
     let cancel = gtk::Button::with_label("Cancel");
-    let save = gtk::Button::builder()
-        .label(options.save_label)
-        .css_classes(["suggested-action"])
-        .build();
+    let save = gtk::Button::builder().label(options.save_label).css_classes(["suggested-action"]).build();
     let buttons = gtk::Box::builder().spacing(8).halign(gtk::Align::End).build();
     buttons.append(&spinner);
     buttons.append(&cancel);

@@ -55,7 +55,14 @@ pub struct Response {
 
 /// POST `body` to `https://host:port{path}`. With `pin`, the certificate
 /// must have that SHA-256 fingerprint or nothing is sent.
-pub fn post(host: &str, port: u16, path: &str, content_type: &str, body: &str, pin: Option<&str>) -> Result<Response> {
+pub fn post(
+    host: &str,
+    port: u16,
+    path: &str,
+    content_type: &str,
+    body: &str,
+    pin: Option<&str>,
+) -> Result<Response> {
     let address = (host, port)
         .to_socket_addrs()
         .with_context(|| format!("could not resolve {host}"))?
@@ -75,10 +82,7 @@ pub fn post(host: &str, port: u16, path: &str, content_type: &str, body: &str, p
         .connect(host, tcp)
         .map_err(|e| anyhow::anyhow!("TLS handshake with {host}:{port} failed: {e}"))?;
 
-    let certificate = tls
-        .peer_certificate()?
-        .context("the camera sent no certificate")?
-        .to_der()?;
+    let certificate = tls.peer_certificate()?.context("the camera sent no certificate")?.to_der()?;
     let fingerprint = hex(&Sha256::digest(&certificate));
     if let Some(expected) = pin {
         if !expected.eq_ignore_ascii_case(&fingerprint) {
@@ -111,10 +115,8 @@ fn hex(bytes: &[u8]) -> String {
 
 /// Split an HTTP/1.1 response into status and (de-chunked) body.
 fn parse_response(raw: &[u8]) -> Result<(u16, String)> {
-    let split = raw
-        .windows(4)
-        .position(|w| w == b"\r\n\r\n")
-        .context("the camera sent an incomplete HTTP reply")?;
+    let split =
+        raw.windows(4).position(|w| w == b"\r\n\r\n").context("the camera sent an incomplete HTTP reply")?;
     let head = std::str::from_utf8(&raw[..split]).context("the HTTP headers are not text")?;
     let mut body = &raw[split + 4..];
 
@@ -145,14 +147,11 @@ fn parse_response(raw: &[u8]) -> Result<(u16, String)> {
 fn dechunk(mut data: &[u8]) -> Result<Vec<u8>> {
     let mut out = Vec::new();
     loop {
-        let line_end = data
-            .windows(2)
-            .position(|w| w == b"\r\n")
-            .context("bad chunked encoding")?;
+        let line_end = data.windows(2).position(|w| w == b"\r\n").context("bad chunked encoding")?;
         let size_text = std::str::from_utf8(&data[..line_end])?;
         let size_text = size_text.split(';').next().unwrap_or_default().trim();
-        let size = usize::from_str_radix(size_text, 16)
-            .with_context(|| format!("bad chunk size {size_text:?}"))?;
+        let size =
+            usize::from_str_radix(size_text, 16).with_context(|| format!("bad chunk size {size_text:?}"))?;
         data = &data[line_end + 2..];
         if size == 0 {
             return Ok(out);
@@ -171,7 +170,8 @@ mod tests {
 
     #[test]
     fn parses_plain_response() {
-        let raw = b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 7\r\n\r\n[{\"a\"}]extra";
+        let raw =
+            b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 7\r\n\r\n[{\"a\"}]extra";
         let (status, body) = parse_response(raw).unwrap();
         assert_eq!(status, 200);
         assert_eq!(body, "[{\"a\"}]");

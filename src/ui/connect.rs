@@ -90,9 +90,8 @@ pub async fn resolve(
         }
     };
 
-    let profile = streams
-        .stream(kind)
-        .ok_or_else(|| ResolveError::Other("the camera has no video stream".into()))?;
+    let profile =
+        streams.stream(kind).ok_or_else(|| ResolveError::Other("the camera has no video stream".into()))?;
     Ok(Resolved {
         uri: profile.uri.clone(),
         description: format!(

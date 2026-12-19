@@ -62,10 +62,14 @@ impl ThemeManager {
             portal.connect_local("g-signal", false, move |args| {
                 let signal: String = args[2].get().unwrap_or_default();
                 let params: Option<glib::Variant> = args[3].get().ok();
-                if let (Some(manager), "SettingChanged", Some(params)) = (weak.upgrade(), signal.as_str(), params) {
+                if let (Some(manager), "SettingChanged", Some(params)) =
+                    (weak.upgrade(), signal.as_str(), params)
+                {
                     let namespace = params.child_value(0).str().map(String::from);
                     let key = params.child_value(1).str().map(String::from);
-                    if namespace.as_deref() == Some("org.freedesktop.appearance") && key.as_deref() == Some("color-scheme") {
+                    if namespace.as_deref() == Some("org.freedesktop.appearance")
+                        && key.as_deref() == Some("color-scheme")
+                    {
                         *manager.desktop.borrow_mut() = preference_from(&params.child_value(2));
                         manager.apply();
                     }

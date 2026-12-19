@@ -80,15 +80,14 @@ impl SavedCamera {
     /// The ONVIF device service to ask, assuming Reolink's port 8000 when
     /// the camera was not discovered.
     pub fn onvif_url(&self) -> String {
-        self.device_url
-            .clone()
-            .unwrap_or_else(|| format!("http://{}:8000/onvif/device_service", self.host))
+        self.device_url.clone().unwrap_or_else(|| format!("http://{}:8000/onvif/device_service", self.host))
     }
 }
 
 /// Equal ignoring case, spaces and punctuation: "E1 Zoom" = "E1Zoom".
 fn loosely_equal(a: &str, b: &str) -> bool {
-    let simple = |s: &str| s.chars().filter(|c| c.is_alphanumeric()).flat_map(char::to_lowercase).collect::<String>();
+    let simple =
+        |s: &str| s.chars().filter(|c| c.is_alphanumeric()).flat_map(char::to_lowercase).collect::<String>();
     simple(a) == simple(b)
 }
 

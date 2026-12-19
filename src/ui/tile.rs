@@ -48,7 +48,12 @@ struct Inner {
 }
 
 impl Tile {
-    pub fn new(camera: SavedCamera, cache: StreamCache, on_problem: ProblemCallback, on_open: OpenCallback) -> Self {
+    pub fn new(
+        camera: SavedCamera,
+        cache: StreamCache,
+        on_problem: ProblemCallback,
+        on_open: OpenCallback,
+    ) -> Self {
         let picture = gtk::Picture::builder()
             .content_fit(gtk::ContentFit::Contain)
             .css_classes(["lookout-tile"])
@@ -61,11 +66,8 @@ impl Tile {
             .css_classes(["lookout-tile-name", "lookout-panel", "lookout-label"])
             .build();
         let spinner = gtk::Spinner::new();
-        let status_label = gtk::Label::builder()
-            .wrap(true)
-            .justify(gtk::Justification::Center)
-            .max_width_chars(40)
-            .build();
+        let status_label =
+            gtk::Label::builder().wrap(true).justify(gtk::Justification::Center).max_width_chars(40).build();
         let status = gtk::Box::builder()
             .orientation(gtk::Orientation::Vertical)
             .spacing(6)
@@ -127,7 +129,8 @@ impl Tile {
     /// The camera was renamed: show the new name, keep playing.
     pub fn set_camera(&self, camera: &SavedCamera) {
         self.inner.name_label.set_label(&camera.name.to_uppercase());
-        self.widget.set_tooltip_text(Some(&format!("{} ({}). Double-click to open.", camera.name, camera.host)));
+        self.widget
+            .set_tooltip_text(Some(&format!("{} ({}). Double-click to open.", camera.name, camera.host)));
         *self.inner.camera.borrow_mut() = camera.clone();
     }
 

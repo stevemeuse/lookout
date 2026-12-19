@@ -26,14 +26,13 @@ use crate::onvif::{self, CameraStreams, NotAuthorized};
 use crate::secrets;
 use crate::settings::Settings;
 use crate::video::Player;
+use alerts::Alerts;
 use camera_dialog::{Fields, Handle, Options};
 use connect::{ResolveError, StreamCache};
-use sidebar::{Event, Sidebar};
-use alerts::Alerts;
 use ptz_panel::PtzPanel;
+use sidebar::{Event, Sidebar};
 use theme::ThemeManager;
 use tile::Tile;
-
 
 #[derive(Clone, Copy, PartialEq)]
 enum Mode {
@@ -191,9 +190,7 @@ pub fn build_main_window(app: &gtk::Application, initial: Option<&str>) {
         tiles: RefCell::default(),
         tiles_running: Cell::new(false),
         last_single: RefCell::new(settings.camera.clone()),
-        picture: gtk::Picture::builder()
-            .content_fit(gtk::ContentFit::Contain)
-            .build(),
+        picture: gtk::Picture::builder().content_fit(gtk::ContentFit::Contain).build(),
         message: Message::new(),
         status: gtk::Label::builder()
             .xalign(0.0)
@@ -274,11 +271,7 @@ pub fn build_main_window(app: &gtk::Application, initial: Option<&str>) {
         .build();
     // Hidden, the sidebar gives its width to the video; the paned keeps
     // its position for when it comes back.
-    state
-        .sidebar_button
-        .bind_property("active", &sidebar.widget, "visible")
-        .sync_create()
-        .build();
+    state.sidebar_button.bind_property("active", &sidebar.widget, "visible").sync_create().build();
     state.sidebar_button.connect_toggled({
         let state = Rc::downgrade(&state);
         move |button| {
@@ -291,10 +284,8 @@ pub fn build_main_window(app: &gtk::Application, initial: Option<&str>) {
     state.refresh_sidebar();
 
     // The canvas (always dark) is everything below the menu bar.
-    let canvas = gtk::Box::builder()
-        .orientation(gtk::Orientation::Vertical)
-        .css_classes(["lookout-canvas"])
-        .build();
+    let canvas =
+        gtk::Box::builder().orientation(gtk::Orientation::Vertical).css_classes(["lookout-canvas"]).build();
     paned.set_vexpand(true);
     canvas.append(&paned);
     canvas.append(&status_bar);
@@ -478,8 +469,7 @@ impl State {
     }
 
     fn refresh_sidebar(&self) {
-        self.sidebar()
-            .set_cameras(&self.config.borrow().cameras, &self.discovered.borrow());
+        self.sidebar().set_cameras(&self.config.borrow().cameras, &self.discovered.borrow());
         self.sidebar().select(self.current.borrow().as_deref());
     }
 
@@ -516,7 +506,8 @@ impl State {
         let Some(info) = self.streams.borrow().get(id).map(|s| s.info.clone()) else { return };
         let Some(reported) = info.name else { return };
         let Some(mut camera) = self.camera(id) else { return };
-        let defaults: Vec<&str> = [Some(info.model.as_str()), info.hardware.as_deref()].into_iter().flatten().collect();
+        let defaults: Vec<&str> =
+            [Some(info.model.as_str()), info.hardware.as_deref()].into_iter().flatten().collect();
         let old_name = camera.name.clone();
         if !camera.adopt_name(&reported, &defaults) {
             return;
@@ -576,7 +567,11 @@ impl State {
     }
 
     fn stream_kind(&self) -> StreamKind {
-        if self.main_stream.is_active() { StreamKind::Main } else { StreamKind::Sub }
+        if self.main_stream.is_active() {
+            StreamKind::Main
+        } else {
+            StreamKind::Sub
+        }
     }
 
     fn handle_event(self: &Rc<Self>, event: Event) {
@@ -845,7 +840,14 @@ impl State {
 
     /// Start playing `uri`. `description` goes in the status line once the
     /// first frame arrives.
-    fn play(self: &Rc<Self>, uri: &str, description: &str, credentials: Option<Credentials>, id: Option<&str>, name: &str) {
+    fn play(
+        self: &Rc<Self>,
+        uri: &str,
+        description: &str,
+        credentials: Option<Credentials>,
+        id: Option<&str>,
+        name: &str,
+    ) {
         let generation = self.generation.get();
         self.show(Look::Busy, &format!("Connecting to {name}…"), "");
 
@@ -926,7 +928,9 @@ impl State {
             address_editable: true,
             username: "admin",
             password_optional: false,
-            note: Some("Enter the camera's IP address, or a full rtsp:// stream URL for cameras without ONVIF."),
+            note: Some(
+                "Enter the camera's IP address, or a full rtsp:// stream URL for cameras without ONVIF.",
+            ),
         };
         let state = self.clone();
         camera_dialog::show(self.window(), options, move |fields, handle| {
@@ -1209,7 +1213,9 @@ fn add_actions(state: &Rc<State>, app: &gtk::Application) {
     theme.connect_activate({
         let state = Rc::downgrade(state);
         move |action, value| {
-            let (Some(state), Some(mode)) = (state.upgrade(), value.and_then(|v| v.get::<String>())) else { return };
+            let (Some(state), Some(mode)) = (state.upgrade(), value.and_then(|v| v.get::<String>())) else {
+                return;
+            };
             action.set_state(&mode.to_variant());
             state.theme.get().expect("theme is set at startup").set_mode(&mode);
             let mut settings = state.settings.borrow_mut();
@@ -1263,7 +1269,10 @@ fn grid_columns(count: usize) -> usize {
 
 /// Runs off the main thread. Returns the camera's streams when ONVIF
 /// answered (None when it is not used or not reachable).
-fn check_and_store_login(camera: &SavedCamera, password: Option<String>) -> anyhow::Result<Option<CameraStreams>> {
+fn check_and_store_login(
+    camera: &SavedCamera,
+    password: Option<String>,
+) -> anyhow::Result<Option<CameraStreams>> {
     let password = match password {
         Some(password) => password,
         None => secrets::lookup(&camera.id)?
@@ -1292,12 +1301,8 @@ fn check_and_store_login(camera: &SavedCamera, password: Option<String>) -> anyh
 fn camera_from_fields(id: String, fields: Fields) -> Result<(SavedCamera, Option<String>), String> {
     let password = (!fields.password.is_empty()).then_some(fields.password);
     let (host, rtsp_url) = if fields.address.contains("://") {
-        let authority = fields
-            .address
-            .split("://")
-            .nth(1)
-            .and_then(|rest| rest.split('/').next())
-            .unwrap_or_default();
+        let authority =
+            fields.address.split("://").nth(1).and_then(|rest| rest.split('/').next()).unwrap_or_default();
         if authority.contains('@') {
             // It would end up in the config file in plain text.
             return Err("Leave the user name and password out of the URL: enter them below.".into());
@@ -1353,8 +1358,7 @@ mod tests {
 
     #[test]
     fn manual_rtsp_url_is_played_directly() {
-        let (camera, _) =
-            camera_from_fields("x".into(), fields("rtsp://192.0.2.36:554/stream2")).unwrap();
+        let (camera, _) = camera_from_fields("x".into(), fields("rtsp://192.0.2.36:554/stream2")).unwrap();
         assert_eq!(camera.host, "192.0.2.36");
         assert_eq!(camera.rtsp_url.as_deref(), Some("rtsp://192.0.2.36:554/stream2"));
     }

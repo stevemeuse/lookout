@@ -199,7 +199,10 @@ fn explain(err: &anyhow::Error) -> String {
              Some cameras (e.g. the Reolink doorbell) ship with it turned off; \
              it is under Network → Advanced → Server Settings in the Reolink app.\n\n{text}"
         )
-    } else if text.contains("not JSON") || text.contains("TLS handshake") || text.contains("reading the camera's reply") {
+    } else if text.contains("not JSON")
+        || text.contains("TLS handshake")
+        || text.contains("reading the camera's reply")
+    {
         format!(
             "This camera does not seem to offer Reolink's web API, so its settings \
              cannot be changed here yet.\n\n{text}"
@@ -246,7 +249,12 @@ fn build_page(
         .filter_map(|(def, reply)| {
             let original = reply.value.get(def.key)?.clone();
             let range = reply.range.as_ref().and_then(|r| r.get(def.key)).cloned().unwrap_or(Value::Null);
-            Some(Section { def, edited: Rc::new(RefCell::new(original.clone())), original: RefCell::new(original), range })
+            Some(Section {
+                def,
+                edited: Rc::new(RefCell::new(original.clone())),
+                original: RefCell::new(original),
+                range,
+            })
         })
         .collect();
     let section = |key: &str| sections.iter().find(|s| s.def.key == key);
@@ -361,7 +369,9 @@ fn build_onvif_page(
     let original = Rc::new(RefCell::new(imaging.clone()));
     let edited = Rc::new(RefCell::new(imaging));
     let form = Form::new();
-    form.add_note("This camera has no Reolink web API, so only the image settings it offers over ONVIF are shown here.");
+    form.add_note(
+        "This camera has no Reolink web API, so only the image settings it offers over ONVIF are shown here.",
+    );
 
     let level_count = edited.borrow().levels.len();
     for index in 0..level_count {
@@ -382,7 +392,9 @@ fn build_onvif_page(
         dropdown.set_selected(modes.iter().position(|m| *m == mode).unwrap_or(0) as u32);
         let edited = edited.clone();
         dropdown.connect_selected_notify(move |d| {
-            if let (Some(mode), Some(ir)) = (modes.get(d.selected() as usize), edited.borrow_mut().ir_cut.as_mut()) {
+            if let (Some(mode), Some(ir)) =
+                (modes.get(d.selected() as usize), edited.borrow_mut().ir_cut.as_mut())
+            {
                 ir.mode = mode.clone();
             }
         });
@@ -447,7 +459,13 @@ fn button_row(window: &gtk::Window) -> (gtk::Box, gtk::Label, gtk::Button) {
     let status = gtk::Label::builder().xalign(0.0).hexpand(true).wrap(true).build();
     let close = gtk::Button::with_label("Close");
     let apply_button = gtk::Button::builder().label("Apply").css_classes(["suggested-action"]).build();
-    let buttons = gtk::Box::builder().spacing(8).margin_start(12).margin_end(12).margin_top(8).margin_bottom(12).build();
+    let buttons = gtk::Box::builder()
+        .spacing(8)
+        .margin_start(12)
+        .margin_end(12)
+        .margin_top(8)
+        .margin_bottom(12)
+        .build();
     buttons.append(&status);
     buttons.append(&close);
     buttons.append(&apply_button);
@@ -500,10 +518,14 @@ fn add_encoding(form: &Form, enc: &Section, stream: &'static str, title: &str) {
     if stream == "mainStream" {
         let sizes: Vec<Value> = range
             .as_array()
-            .map(|entries| entries.iter().filter_map(|e| e["mainStream"]["size"].as_str()).map(|s| json!(s)).collect())
+            .map(|entries| {
+                entries.iter().filter_map(|e| e["mainStream"]["size"].as_str()).map(|s| json!(s)).collect()
+            })
             .unwrap_or_default();
         if sizes.len() > 1 {
-            form.add_choice(&edited, &size_pointer, "Resolution", sizes, |v| v.as_str().unwrap_or_default().replace('*', " × "));
+            form.add_choice(&edited, &size_pointer, "Resolution", sizes, |v| {
+                v.as_str().unwrap_or_default().replace('*', " × ")
+            });
         }
     } else if let Some(size) = edited.borrow().pointer(&size_pointer).and_then(Value::as_str) {
         form.add_text("Resolution", &size.replace('*', " × "));
@@ -560,10 +582,7 @@ impl Form {
     }
 
     fn widget(&self) -> gtk::ScrolledWindow {
-        gtk::ScrolledWindow::builder()
-            .hscrollbar_policy(gtk::PolicyType::Never)
-            .child(&self.grid)
-            .build()
+        gtk::ScrolledWindow::builder().hscrollbar_policy(gtk::PolicyType::Never).child(&self.grid).build()
     }
 
     fn is_empty(&self) -> bool {
@@ -597,7 +616,8 @@ impl Form {
 
     fn add_note(&self, text: &str) {
         let row = self.next_row();
-        let label = gtk::Label::builder().label(text).xalign(0.0).wrap(true).css_classes(["dim-label"]).build();
+        let label =
+            gtk::Label::builder().label(text).xalign(0.0).wrap(true).css_classes(["dim-label"]).build();
         self.grid.attach(&label, 0, row, 2, 1);
     }
 
@@ -641,7 +661,8 @@ impl Form {
             }
             Value::Object(r) if r.contains_key("maxLen") => {
                 let max = r["maxLen"].as_i64().unwrap_or(31) as i32;
-                let entry = gtk::Entry::builder().text(current.as_str().unwrap_or_default()).max_length(max).build();
+                let entry =
+                    gtk::Entry::builder().text(current.as_str().unwrap_or_default()).max_length(max).build();
                 let pointer = pointer.to_string();
                 entry.connect_changed(move |e| {
                     if let Some(v) = edited.borrow_mut().pointer_mut(&pointer) {
@@ -691,9 +712,11 @@ impl Form {
                 options.insert(0, current.clone());
             }
         }
-        let choice = Rc::new(Choice { dropdown: gtk::DropDown::builder().build(), options: RefCell::default() });
+        let choice =
+            Rc::new(Choice { dropdown: gtk::DropDown::builder().build(), options: RefCell::default() });
         choice.reset(edited, pointer, options, format, None);
-        let (edited, pointer_owned, listeners) = (edited.clone(), pointer.to_string(), self.listeners.clone());
+        let (edited, pointer_owned, listeners) =
+            (edited.clone(), pointer.to_string(), self.listeners.clone());
         let weak = Rc::downgrade(&choice);
         choice.dropdown.connect_selected_notify(move |d| {
             let Some(choice) = weak.upgrade() else { return };
@@ -771,7 +794,10 @@ mod tests {
     #[test]
     fn picks_encoding_range_by_main_resolution() {
         let range = enc_range();
-        assert_eq!(encoding_range(&range, "2560*1440", "mainStream").unwrap()["bitRate"], json!([1024, 2048, 8192]));
+        assert_eq!(
+            encoding_range(&range, "2560*1440", "mainStream").unwrap()["bitRate"],
+            json!([1024, 2048, 8192])
+        );
         assert_eq!(encoding_range(&range, "2560*1440", "subStream").unwrap()["frameRate"], json!([15, 7]));
         // Unknown size: fall back to the first entry rather than nothing.
         assert_eq!(encoding_range(&range, "1*1", "mainStream").unwrap()["size"], "3840*2160");

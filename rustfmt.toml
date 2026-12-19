@@ -1,0 +1,3 @@
+# Close to the code's style before rustfmt: longer lines, short items kept on one line.
+max_width = 110
+use_small_heuristics = "Max"

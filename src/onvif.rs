@@ -130,10 +130,8 @@ impl Client {
 
     /// Best effort: on failure the local clock is used as is.
     pub(crate) fn sync_clock(&mut self, device_url: &str) {
-        if let Some(camera_time) = self
-            .call(device_url, GET_SYSTEM_DATE_AND_TIME, false)
-            .ok()
-            .and_then(|r| parse_utc_time(&r))
+        if let Some(camera_time) =
+            self.call(device_url, GET_SYSTEM_DATE_AND_TIME, false).ok().and_then(|r| parse_utc_time(&r))
         {
             self.clock_offset = camera_time - unix_now();
         }
@@ -145,7 +143,13 @@ impl Client {
 
     /// `extra_headers`: e.g. WS-Addressing Action/To, which event
     /// subscriptions need.
-    pub(crate) fn call_with_headers(&self, url: &str, body: &str, authenticate: bool, extra_headers: &str) -> Result<String> {
+    pub(crate) fn call_with_headers(
+        &self,
+        url: &str,
+        body: &str,
+        authenticate: bool,
+        extra_headers: &str,
+    ) -> Result<String> {
         let mut header = if authenticate {
             let created = format_utc(unix_now() + self.clock_offset);
             let nonce = uuid::Uuid::new_v4().into_bytes();
@@ -318,9 +322,8 @@ fn parse_profiles(xml: &str) -> Result<Vec<StreamProfile>> {
         .filter_map(|p| {
             let token = p.attribute("token")?.to_string();
             let encoder = child(p, "VideoEncoderConfiguration")?;
-            let dimension = |name| {
-                text_at(encoder, &["Resolution", name]).and_then(|t| t.parse::<u32>().ok())
-            };
+            let dimension =
+                |name| text_at(encoder, &["Resolution", name]).and_then(|t| t.parse::<u32>().ok());
             Some(StreamProfile {
                 name: text_at(p, &["Name"]).unwrap_or_else(|| token.clone()),
                 token,
@@ -344,33 +347,26 @@ fn parse_utc_time(xml: &str) -> Option<i64> {
     let doc = roxmltree::Document::parse(xml).ok()?;
     let utc = descendant(doc.root(), "UTCDateTime")?;
     let num = |path: &[&str]| text_at(utc, path)?.parse::<i64>().ok();
-    let days = days_from_civil(
-        num(&["Date", "Year"])?,
-        num(&["Date", "Month"])?,
-        num(&["Date", "Day"])?,
-    );
-    Some(days * 86_400 + num(&["Time", "Hour"])? * 3600 + num(&["Time", "Minute"])? * 60 + num(&["Time", "Second"])?)
+    let days = days_from_civil(num(&["Date", "Year"])?, num(&["Date", "Month"])?, num(&["Date", "Day"])?);
+    Some(
+        days * 86_400
+            + num(&["Time", "Hour"])? * 3600
+            + num(&["Time", "Minute"])? * 60
+            + num(&["Time", "Second"])?,
+    )
 }
 
 // ---- UTC time without a date library ----
 
 fn unix_now() -> i64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_secs() as i64)
-        .unwrap_or(0)
+    SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0)
 }
 
 /// `2026-12-19T13:05:00Z` from Unix seconds.
 fn format_utc(unix: i64) -> String {
     let (days, secs) = (unix.div_euclid(86_400), unix.rem_euclid(86_400));
     let (y, m, d) = civil_from_days(days);
-    format!(
-        "{y:04}-{m:02}-{d:02}T{:02}:{:02}:{:02}Z",
-        secs / 3600,
-        secs % 3600 / 60,
-        secs % 60
-    )
+    format!("{y:04}-{m:02}-{d:02}T{:02}:{:02}:{:02}Z", secs / 3600, secs % 3600 / 60, secs % 60)
 }
 
 // Howard Hinnant's algorithms for the proleptic Gregorian calendar.
@@ -483,7 +479,9 @@ mod tests {
     #[test]
     fn recognizes_auth_fault_and_other_faults() {
         let fault = |code: &str, text: &str| {
-            format!(r#"<env:Envelope xmlns:env="http://www.w3.org/2003/05/soap-envelope" xmlns:ter="http://www.onvif.org/ver10/error"><env:Body><env:Fault><env:Code><env:Value>env:Sender</env:Value><env:Subcode><env:Value>{code}</env:Value></env:Subcode></env:Code><env:Reason><env:Text xml:lang="en">{text}</env:Text></env:Reason></env:Fault></env:Body></env:Envelope>"#)
+            format!(
+                r#"<env:Envelope xmlns:env="http://www.w3.org/2003/05/soap-envelope" xmlns:ter="http://www.onvif.org/ver10/error"><env:Body><env:Fault><env:Code><env:Value>env:Sender</env:Value><env:Subcode><env:Value>{code}</env:Value></env:Subcode></env:Code><env:Reason><env:Text xml:lang="en">{text}</env:Text></env:Reason></env:Fault></env:Body></env:Envelope>"#
+            )
         };
         let auth = soap_fault(&fault("ter:NotAuthorized", "Sender not Authorized")).unwrap();
         assert!(auth.downcast_ref::<NotAuthorized>().is_some());

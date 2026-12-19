@@ -44,7 +44,8 @@ impl Session {
                 "password": credentials.password,
             }}
         }]);
-        let response = https::post(host, HTTPS_PORT, "/api.cgi?cmd=Login", "application/json", &body.to_string(), pin)?;
+        let response =
+            https::post(host, HTTPS_PORT, "/api.cgi?cmd=Login", "application/json", &body.to_string(), pin)?;
         let reply = parse_reply(&response.body, response.status, "Login").map_err(|err| {
             // Reolink reports a bad login as a command error, not HTTP 401.
             if err.to_string().to_ascii_lowercase().contains("login") {
@@ -79,7 +80,14 @@ impl Session {
     fn command(&self, cmd: &str, param: Value, action: u8) -> Result<Reply> {
         let body = json!([{ "cmd": cmd, "action": action, "param": param }]);
         let path = format!("/api.cgi?cmd={cmd}&token={}", self.token);
-        let response = https::post(&self.host, HTTPS_PORT, &path, "application/json", &body.to_string(), Some(&self.pin))?;
+        let response = https::post(
+            &self.host,
+            HTTPS_PORT,
+            &path,
+            "application/json",
+            &body.to_string(),
+            Some(&self.pin),
+        )?;
         parse_reply(&response.body, response.status, cmd)
     }
 

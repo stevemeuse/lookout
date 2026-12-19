@@ -9,7 +9,8 @@ use roxmltree::Node;
 use crate::camera::Credentials;
 use crate::onvif::{child, descendant, text_at, xml_escape, Client};
 
-const GET_ALL_CAPABILITIES: &str = "<tds:GetCapabilities><tds:Category>All</tds:Category></tds:GetCapabilities>";
+const GET_ALL_CAPABILITIES: &str =
+    "<tds:GetCapabilities><tds:Category>All</tds:Category></tds:GetCapabilities>";
 const GET_VIDEO_SOURCES: &str = "<trt:GetVideoSources/>";
 
 /// The level settings Lookout offers: (ONVIF element, label), in the
@@ -89,7 +90,9 @@ impl Target {
         )?;
         let options = self.client.call(
             &self.imaging_url,
-            &format!("<timg:GetOptions><timg:VideoSourceToken>{token}</timg:VideoSourceToken></timg:GetOptions>"),
+            &format!(
+                "<timg:GetOptions><timg:VideoSourceToken>{token}</timg:VideoSourceToken></timg:GetOptions>"
+            ),
             true,
         )?;
         parse(&settings, &options)
@@ -111,8 +114,10 @@ fn parse_video_source(xml: &str) -> Option<String> {
 fn parse(settings_xml: &str, options_xml: &str) -> Result<Imaging> {
     let settings_doc = roxmltree::Document::parse(settings_xml).context("the camera sent invalid XML")?;
     let options_doc = roxmltree::Document::parse(options_xml).context("the camera sent invalid XML")?;
-    let settings = descendant(settings_doc.root(), "ImagingSettings").context("no imaging settings in the reply")?;
-    let options = descendant(options_doc.root(), "ImagingOptions").context("no imaging options in the reply")?;
+    let settings =
+        descendant(settings_doc.root(), "ImagingSettings").context("no imaging settings in the reply")?;
+    let options =
+        descendant(options_doc.root(), "ImagingOptions").context("no imaging options in the reply")?;
 
     let number = |node: Node, path: &[&str]| text_at(node, path).and_then(|t| t.parse::<f64>().ok());
     let levels = LEVELS
@@ -130,9 +135,8 @@ fn parse(settings_xml: &str, options_xml: &str) -> Result<Imaging> {
         .filter(|n| n.tag_name().name() == "IrCutFilterModes")
         .filter_map(|n| n.text().map(|t| t.trim().to_string()))
         .collect();
-    let ir_cut = text_at(settings, &["IrCutFilter"])
-        .filter(|_| modes.len() > 1)
-        .map(|mode| IrCut { modes, mode });
+    let ir_cut =
+        text_at(settings, &["IrCutFilter"]).filter(|_| modes.len() > 1).map(|mode| IrCut { modes, mode });
     Ok(Imaging { levels, ir_cut })
 }
 
@@ -181,7 +185,10 @@ mod tests {
         let imaging = parse(DOORBELL_SETTINGS, DOORBELL_OPTIONS).unwrap();
         let names: Vec<_> = imaging.levels.iter().map(|l| l.element).collect();
         assert_eq!(names, ["Brightness", "ColorSaturation", "Contrast", "Sharpness"]);
-        assert_eq!((imaging.levels[0].min, imaging.levels[0].max, imaging.levels[0].value), (0.0, 255.0, 128.0));
+        assert_eq!(
+            (imaging.levels[0].min, imaging.levels[0].max, imaging.levels[0].value),
+            (0.0, 255.0, 128.0)
+        );
         let ir = imaging.ir_cut.unwrap();
         assert_eq!(ir.mode, "AUTO");
         assert_eq!(ir.modes, ["AUTO", "OFF"]);

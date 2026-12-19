@@ -25,13 +25,7 @@ mod tests {
 
     #[test]
     fn builds_main_and_sub_urls() {
-        assert_eq!(
-            rtsp_url("192.0.2.20", StreamKind::Main),
-            "rtsp://192.0.2.20:554/h264Preview_01_main"
-        );
-        assert_eq!(
-            rtsp_url("192.0.2.20", StreamKind::Sub),
-            "rtsp://192.0.2.20:554/h264Preview_01_sub"
-        );
+        assert_eq!(rtsp_url("192.0.2.20", StreamKind::Main), "rtsp://192.0.2.20:554/h264Preview_01_main");
+        assert_eq!(rtsp_url("192.0.2.20", StreamKind::Sub), "rtsp://192.0.2.20:554/h264Preview_01_sub");
     }
 }

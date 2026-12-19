@@ -61,20 +61,14 @@ impl Sidebar {
             .css_classes(["lookout-pill"])
             .valign(gtk::Align::Center)
             .build();
-        let note = gtk::Label::builder()
-            .wrap(true)
-            .xalign(0.0)
-            .css_classes(["lookout-dim", "caption"])
-            .build();
+        let note =
+            gtk::Label::builder().wrap(true).xalign(0.0).css_classes(["lookout-dim", "caption"]).build();
 
         let found_header = gtk::Box::new(gtk::Orientation::Horizontal, 6);
         found_header.append(&heading("On the network"));
         found_header.append(&scan);
 
-        let lists = gtk::Box::builder()
-            .orientation(gtk::Orientation::Vertical)
-            .spacing(6)
-            .build();
+        let lists = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(6).build();
         lists.append(&heading("Cameras"));
         lists.append(&saved_list);
         lists.append(&found_header);
@@ -124,9 +118,8 @@ impl Sidebar {
             let inner = Rc::downgrade(&inner);
             move |_, row| {
                 let Some(inner) = inner.upgrade() else { return };
-                let device = usize::try_from(row.index())
-                    .ok()
-                    .and_then(|i| inner.found.borrow().get(i).cloned());
+                let device =
+                    usize::try_from(row.index()).ok().and_then(|i| inner.found.borrow().get(i).cloned());
                 if let Some(device) = device {
                     (inner.on_event)(Event::Add(device));
                 }
@@ -241,9 +234,7 @@ impl Sidebar {
         };
         let labels = labels(&camera.name, &detail, problem.is_some());
 
-        let menu = gtk::Box::builder()
-            .orientation(gtk::Orientation::Vertical)
-            .build();
+        let menu = gtk::Box::builder().orientation(gtk::Orientation::Vertical).build();
         let popover = gtk::Popover::builder().child(&menu).build();
         for (label, make_event) in [
             ("Settings…", Event::Settings as fn(String) -> Event),
@@ -303,16 +294,9 @@ fn found_row(device: &DiscoveredDevice) -> gtk::ListBoxRow {
     };
     let content = gtk::Box::new(gtk::Orientation::Horizontal, 6);
     content.append(&labels(&name, &detail, false));
-    content.append(
-        &gtk::Image::builder()
-            .icon_name("list-add-symbolic")
-            .css_classes(["lookout-dim"])
-            .build(),
-    );
-    gtk::ListBoxRow::builder()
-        .child(&content)
-        .tooltip_text("Add this camera")
-        .build()
+    content
+        .append(&gtk::Image::builder().icon_name("list-add-symbolic").css_classes(["lookout-dim"]).build());
+    gtk::ListBoxRow::builder().child(&content).tooltip_text("Add this camera").build()
 }
 
 /// A name line and a detail line (red when it describes a problem).

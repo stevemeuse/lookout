@@ -273,10 +273,7 @@ fn notification_id(camera_id: &str) -> String {
 
 /// Local time as HH:MM:SS.
 fn time_now() -> String {
-    glib::DateTime::now_local()
-        .and_then(|t| t.format("%H:%M:%S"))
-        .map(|t| t.to_string())
-        .unwrap_or_default()
+    glib::DateTime::now_local().and_then(|t| t.format("%H:%M:%S")).map(|t| t.to_string()).unwrap_or_default()
 }
 
 /// The watcher thread: subscribe, pull until stopped, reconnect on errors.
@@ -416,6 +413,9 @@ mod tests {
         // A second press right away is the same ring.
         assert_eq!(activity.update(&event(VISITOR, "Changed", true), t2 + Duration::from_secs(4)), None);
         activity.update(&event(VISITOR, "Changed", false), t2 + Duration::from_secs(5));
-        assert_eq!(activity.update(&event(VISITOR, "Changed", true), t2 + Duration::from_secs(30)), Some(Kind::Ring));
+        assert_eq!(
+            activity.update(&event(VISITOR, "Changed", true), t2 + Duration::from_secs(30)),
+            Some(Kind::Ring)
+        );
     }
 }

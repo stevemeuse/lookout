@@ -33,11 +33,7 @@ fn schema() -> Schema {
 }
 
 fn schema_named(name: &str) -> Schema {
-    Schema::new(
-        name,
-        SchemaFlags::NONE,
-        HashMap::from([(ID_ATTRIBUTE, SchemaAttributeType::String)]),
-    )
+    Schema::new(name, SchemaFlags::NONE, HashMap::from([(ID_ATTRIBUTE, SchemaAttributeType::String)]))
 }
 
 /// `label` is what keyring managers such as Seahorse show for the entry.

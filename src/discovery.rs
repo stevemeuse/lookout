@@ -78,10 +78,7 @@ pub fn discover(timeout: Duration) -> std::io::Result<Vec<DiscoveredDevice>> {
                 }
             }
             Err(err)
-                if matches!(
-                    err.kind(),
-                    std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
-                ) =>
+                if matches!(err.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut) =>
             {
                 break
             }
@@ -154,11 +151,7 @@ fn parse_probe_matches(xml: &str, from: SocketAddr) -> Vec<DiscoveredDevice> {
 /// The decoded value of an `onvif://www.onvif.org/<key>/<value>` scope.
 pub(crate) fn scope_value(scopes: &[&str], key: &str) -> Option<String> {
     let prefix = format!("onvif://www.onvif.org/{key}/");
-    scopes
-        .iter()
-        .find_map(|s| s.strip_prefix(prefix.as_str()))
-        .map(percent_decode)
-        .filter(|v| !v.is_empty())
+    scopes.iter().find_map(|s| s.strip_prefix(prefix.as_str())).map(percent_decode).filter(|v| !v.is_empty())
 }
 
 fn percent_decode(s: &str) -> String {
@@ -215,10 +208,7 @@ mod tests {
         assert_eq!(d.host, "192.0.2.37".parse::<IpAddr>().unwrap());
         assert_eq!(d.name.as_deref(), Some("Front Door"));
         assert_eq!(d.hardware.as_deref(), Some("RLC-810A"));
-        assert_eq!(
-            d.device_service_url(),
-            Some("http://192.0.2.37:8000/onvif/device_service")
-        );
+        assert_eq!(d.device_service_url(), Some("http://192.0.2.37:8000/onvif/device_service"));
     }
 
     #[test]

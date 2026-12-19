@@ -32,10 +32,9 @@ fn share_cuda_context(message: &gst::Message) {
     let mut shared = CUDA_CONTEXT.lock().unwrap_or_else(|p| p.into_inner());
     match message.view() {
         gst::MessageView::NeedContext(need) if need.context_type() == CUDA_CONTEXT_TYPE => {
-            if let (Some(context), Some(element)) = (
-                shared.as_ref(),
-                message.src().and_then(|s| s.downcast_ref::<gst::Element>()),
-            ) {
+            if let (Some(context), Some(element)) =
+                (shared.as_ref(), message.src().and_then(|s| s.downcast_ref::<gst::Element>()))
+            {
                 element.set_context(context);
             }
         }
@@ -87,9 +86,7 @@ impl Player {
         let pad = convert.static_pad("sink").expect("videoconvert has a sink pad");
         sink.add_pad(&gst::GhostPad::with_target(&pad)?)?;
 
-        let decodebin = gst::ElementFactory::make("uridecodebin3")
-            .property("uri", uri)
-            .build()?;
+        let decodebin = gst::ElementFactory::make("uridecodebin3").property("uri", uri).build()?;
         decodebin.connect("source-setup", false, move |args| {
             let source = args[1].get::<gst::Element>().expect("source-setup gives an element");
             configure_rtsp_source(&source, credentials.as_ref());
@@ -176,10 +173,8 @@ fn user_message(err: &gst::message::Error) -> String {
 /// Link `pad` to a new fakesink that drops everything.
 fn discard(pipeline: &gst::Pipeline, pad: &gst::Pad) {
     let result = (|| -> Result<()> {
-        let fakesink = gst::ElementFactory::make("fakesink")
-            .property("sync", false)
-            .property("async", false)
-            .build()?;
+        let fakesink =
+            gst::ElementFactory::make("fakesink").property("sync", false).property("async", false).build()?;
         pipeline.add(&fakesink)?;
         let sink_pad = fakesink.static_pad("sink").context("fakesink has no sink pad")?;
         pad.link(&sink_pad)?;

@@ -8,8 +8,8 @@ use std::collections::HashSet;
 use std::rc::Rc;
 use std::time::Duration;
 
-use gtk::prelude::*;
 use gtk::glib;
+use gtk::prelude::*;
 
 use crate::camera::{Credentials, SavedCamera};
 use crate::ptz::{self, Abilities, Command, Direction, Position, Preset, Update};
@@ -66,11 +66,13 @@ impl PtzPanel {
             .visible(false)
             .build();
 
-        let move_pad = gtk::Grid::builder().row_spacing(4).column_spacing(4).valign(gtk::Align::Center).build();
+        let move_pad =
+            gtk::Grid::builder().row_spacing(4).column_spacing(4).valign(gtk::Align::Center).build();
         let zoom = slider();
         let focus = slider();
         let (zoom_row, zoom_steps) = slider_row("ZOOM", &zoom, "list-remove-symbolic", "list-add-symbolic");
-        let (focus_row, focus_steps) = slider_row("FOCUS", &focus, "list-remove-symbolic", "list-add-symbolic");
+        let (focus_row, focus_steps) =
+            slider_row("FOCUS", &focus, "list-remove-symbolic", "list-add-symbolic");
         let message = gtk::Label::builder()
             .css_classes(["lookout-bad", "caption"])
             .wrap(true)
@@ -388,12 +390,7 @@ fn slider() -> gtk::Scale {
 fn slider_row(label: &str, scale: &gtk::Scale, minus: &str, plus: &str) -> (gtk::Box, [gtk::Button; 2]) {
     let row = gtk::Box::builder().spacing(6).build();
     row.append(
-        &gtk::Label::builder()
-            .label(label)
-            .width_chars(6)
-            .xalign(0.0)
-            .css_classes(["lookout-label"])
-            .build(),
+        &gtk::Label::builder().label(label).width_chars(6).xalign(0.0).css_classes(["lookout-label"]).build(),
     );
     let steps = [pill_icon(minus, "Hold to step down"), pill_icon(plus, "Hold to step up")];
     row.append(&steps[0]);

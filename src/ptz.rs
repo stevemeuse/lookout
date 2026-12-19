@@ -83,7 +83,10 @@ pub enum Command {
     FocusTo(i64),
     GoToPreset(i64),
     /// Store the current view in a slot (a new one, or over an old one).
-    SavePreset { id: i64, name: String },
+    SavePreset {
+        id: i64,
+        name: String,
+    },
     DeletePreset(i64),
 }
 
@@ -108,7 +111,12 @@ impl Command {
 pub enum Update {
     /// Connected; what the camera can do and where it is. `fingerprint` is
     /// set when the certificate was seen for the first time.
-    Ready { abilities: Abilities, position: Position, presets: Vec<Preset>, fingerprint: Option<String> },
+    Ready {
+        abilities: Abilities,
+        position: Position,
+        presets: Vec<Preset>,
+        fingerprint: Option<String>,
+    },
     Position(Position),
     /// The saved presets, after one was saved or deleted.
     Presets(Vec<Preset>),
@@ -119,7 +127,10 @@ pub enum Update {
 }
 
 /// Connect to `camera` in a thread. Close the returned sender to stop.
-pub fn start(camera: SavedCamera, credentials: Credentials) -> (async_channel::Sender<Command>, async_channel::Receiver<Update>) {
+pub fn start(
+    camera: SavedCamera,
+    credentials: Credentials,
+) -> (async_channel::Sender<Command>, async_channel::Receiver<Update>) {
     let (commands, command_rx) = async_channel::unbounded();
     let (updates, update_rx) = async_channel::unbounded();
     std::thread::Builder::new()
@@ -151,7 +162,8 @@ fn run(
     }
     let fingerprint = camera.tls_fingerprint.is_none().then(|| session.fingerprint().to_string());
     let position = position(&session).unwrap_or_default();
-    let mut focus = FocusState { switchable: abilities.autofocus_switch, autofocus: position.autofocus, zoomed: false };
+    let mut focus =
+        FocusState { switchable: abilities.autofocus_switch, autofocus: position.autofocus, zoomed: false };
     let presets = if abilities.presets { presets(&session).unwrap_or_default() } else { Vec::new() };
     if updates.send_blocking(Update::Ready { abilities, position, presets, fingerprint }).is_err() {
         let _ = session.logout();
@@ -212,7 +224,9 @@ fn execute(session: &Session, command: &Command, focus: &mut FocusState) -> Resu
             focus.set_autofocus(session, true)?;
             focus.zoomed = true;
         }
-        Command::FocusTo(_) | Command::FocusNear | Command::FocusFar => focus.set_autofocus(session, false)?,
+        Command::FocusTo(_) | Command::FocusNear | Command::FocusFar => {
+            focus.set_autofocus(session, false)?
+        }
         _ => {}
     }
     match command {
@@ -237,7 +251,10 @@ fn execute(session: &Session, command: &Command, focus: &mut FocusState) -> Resu
         }
         Command::SavePreset { id, name } => {
             let name: String = name.trim().chars().take(PRESET_NAME_MAX).collect();
-            session.set("SetPtzPreset", json!({"PtzPreset": {"channel": 0, "enable": 1, "id": id, "name": name}}))?;
+            session.set(
+                "SetPtzPreset",
+                json!({"PtzPreset": {"channel": 0, "enable": 1, "id": id, "name": name}}),
+            )?;
             Ok(Some(Update::Presets(presets(session)?)))
         }
         Command::DeletePreset(id) => {
@@ -266,7 +283,8 @@ fn abilities(session: &Session) -> Abilities {
         permitted("disableAutoFocus"),
     );
     // Asked, like zoom and focus: the flag alone is not trusted.
-    abilities.presets = permitted("ptzPreset") && session.get("GetPtzPreset", json!({"channel": 0}), false).is_ok();
+    abilities.presets =
+        permitted("ptzPreset") && session.get("GetPtzPreset", json!({"channel": 0}), false).is_ok();
     abilities
 }
 
@@ -331,7 +349,13 @@ mod tests {
         let abilities = parse_abilities(Some(&range), true, true);
         assert_eq!(
             abilities,
-            Abilities { zoom: Some((0, 32)), focus: Some((0, 211)), pan_tilt: true, autofocus_switch: true, presets: false }
+            Abilities {
+                zoom: Some((0, 32)),
+                focus: Some((0, 211)),
+                pan_tilt: true,
+                autofocus_switch: true,
+                presets: false
+            }
         );
 
         let value = json!({"ZoomFocus": {"channel": 0, "focus": {"pos": 154}, "zoom": {"pos": 0}}});
