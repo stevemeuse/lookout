@@ -133,6 +133,9 @@ fn print_probe() -> anyhow::Result<()> {
     let streams = onvif::get_streams(&url, &credentials)?;
     let i = &streams.info;
     println!("{} {}  firmware {}  serial {}", i.manufacturer, i.model, i.firmware, i.serial);
+    if let Some(name) = &i.name {
+        println!("name set on the camera: {name}");
+    }
     for p in &streams.profiles {
         println!("  {:<12} {:>4}x{:<4} {:<5} {}", p.name, p.width, p.height, p.encoding, p.uri);
     }

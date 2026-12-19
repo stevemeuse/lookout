@@ -29,7 +29,8 @@ pub struct Tile {
 }
 
 struct Inner {
-    camera: SavedCamera,
+    camera: RefCell<SavedCamera>,
+    name_label: gtk::Label,
     picture: gtk::Picture,
     status: gtk::Box,
     spinner: gtk::Spinner,
@@ -101,7 +102,8 @@ impl Tile {
         widget.add_controller(click);
 
         let inner = Rc::new(Inner {
-            camera,
+            camera: RefCell::new(camera),
+            name_label: name.clone(),
             picture,
             status,
             spinner,
@@ -118,8 +120,15 @@ impl Tile {
         Self { widget, inner }
     }
 
-    pub fn camera(&self) -> &SavedCamera {
-        &self.inner.camera
+    pub fn camera(&self) -> std::cell::Ref<'_, SavedCamera> {
+        self.inner.camera.borrow()
+    }
+
+    /// The camera was renamed: show the new name, keep playing.
+    pub fn set_camera(&self, camera: &SavedCamera) {
+        self.inner.name_label.set_label(&camera.name.to_uppercase());
+        self.widget.set_tooltip_text(Some(&format!("{} ({}). Double-click to open.", camera.name, camera.host)));
+        *self.inner.camera.borrow_mut() = camera.clone();
     }
 
     pub fn start(&self) {
@@ -179,7 +188,8 @@ impl Inner {
 
         let inner = self.clone();
         glib::spawn_future_local(async move {
-            let resolved = connect::resolve(&inner.camera, StreamKind::Sub, &inner.cache).await;
+            let camera = inner.camera.borrow().clone();
+            let resolved = connect::resolve(&camera, StreamKind::Sub, &inner.cache).await;
             if inner.generation.get() != generation {
                 return;
             }
@@ -219,7 +229,8 @@ impl Inner {
             if inner.status.is_visible() {
                 inner.status.set_visible(false);
                 inner.failures.set(0);
-                (inner.on_problem)(&inner.camera.id, None);
+                let id = inner.camera.borrow().id.clone();
+                (inner.on_problem)(&id, None);
             }
         });
         self.picture.set_paintable(Some(&player.paintable));
@@ -228,17 +239,20 @@ impl Inner {
 
     fn fail(self: &Rc<Self>, err: ResolveError) {
         self.stop();
-        let name = &self.camera.name;
+        let (id, name) = {
+            let camera = self.camera.borrow();
+            (camera.id.clone(), camera.name.clone())
+        };
         match &err {
             ResolveError::NotAuthorized => {
                 eprintln!("lookout: {name}: the camera refused the user name or password");
                 self.set_status(false, "Wrong user name or password");
-                (self.on_problem)(&self.camera.id, Some("wrong user name or password"));
+                (self.on_problem)(&id, Some("wrong user name or password"));
             }
             ResolveError::NoPassword => {
                 eprintln!("lookout: {name}: no password in the keyring");
                 self.set_status(false, "No saved password");
-                (self.on_problem)(&self.camera.id, Some("no saved password"));
+                (self.on_problem)(&id, Some("no saved password"));
             }
             ResolveError::Other(message) => {
                 let failures = self.failures.get() + 1;

@@ -110,6 +110,7 @@ mod tests {
             rtsp_url: None,
             tls_fingerprint: None,
             alerts: false,
+            camera_name: None,
         }
     }
 

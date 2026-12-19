@@ -188,7 +188,8 @@ impl Alerts {
         self.watchers.borrow_mut().retain(|id, watcher| {
             let keep = wanted_ids.contains(id.as_str())
                 && restart != Some(id.as_str())
-                && wanted.iter().any(|c| c.id == *id && c.same_connection(&watcher.camera));
+                // A new name too: notifications carry it.
+                && wanted.iter().any(|c| c.id == *id && c.same_connection(&watcher.camera) && c.name == watcher.camera.name);
             if !keep {
                 stopped.push(id.clone());
             }

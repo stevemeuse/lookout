@@ -472,12 +472,45 @@ impl State {
 
     /// Show (or clear) a camera's problem in the sidebar and the status bar.
     fn set_problem(&self, id: &str, problem: Option<&str>) {
+        if problem.is_none() {
+            // Playing: the camera answered ONVIF, so its name is known.
+            self.adopt_name(id);
+        }
         self.sidebar().set_problem(id, problem);
         match problem {
             Some(p) => self.problems.borrow_mut().insert(id.to_string(), p.to_string()),
             None => self.problems.borrow_mut().remove(id),
         };
         self.update_connection();
+    }
+
+    /// Take the name the camera reports for itself (Reolink: its video
+    /// overlay text), unless the user named it in Lookout.
+    fn adopt_name(&self, id: &str) {
+        let Some(info) = self.streams.borrow().get(id).map(|s| s.info.clone()) else { return };
+        let Some(reported) = info.name else { return };
+        let Some(mut camera) = self.camera(id) else { return };
+        let defaults: Vec<&str> = [Some(info.model.as_str()), info.hardware.as_deref()].into_iter().flatten().collect();
+        let old_name = camera.name.clone();
+        if !camera.adopt_name(&reported, &defaults) {
+            return;
+        }
+        self.config.borrow_mut().upsert(camera.clone());
+        self.save_config();
+        if camera.name == old_name {
+            return; // Only the remembered camera name changed.
+        }
+        eprintln!("lookout: {old_name} is now called {} (the name set on the camera)", camera.name);
+        self.refresh_sidebar();
+        if let Some(tile) = self.tiles.borrow().iter().find(|t| t.camera().id == id) {
+            tile.set_camera(&camera);
+        }
+        if self.current.borrow().as_deref() == Some(id) {
+            self.window().set_title(Some(&format!("{APP_NAME} — {}", camera.name)));
+        }
+        if let Some(alerts) = self.alerts.get() {
+            alerts.sync(&self.config.borrow().cameras, None);
+        }
     }
 
     /// "9 cameras OK" in green, or "2 of 9 cameras have problems" in red
@@ -716,7 +749,13 @@ impl State {
                 .iter()
                 .position(|t| t.camera().same_connection(&camera) && Some(camera.id.as_str()) != restart);
             let tile = match reusable {
-                Some(index) => old.swap_remove(index),
+                Some(index) => {
+                    let tile = old.swap_remove(index);
+                    if *tile.camera() != camera {
+                        tile.set_camera(&camera); // A new name: keep playing.
+                    }
+                    tile
+                }
                 None => {
                     let tile = self.new_tile(camera);
                     if self.tiles_running.get() {
@@ -846,6 +885,7 @@ impl State {
                 rtsp_url: None,
                 tls_fingerprint: None,
                 alerts: false,
+                camera_name: None,
             };
             state.save_camera(camera, Some(fields.password), handle);
         });
@@ -906,6 +946,7 @@ impl State {
                         updated.tls_fingerprint = camera.tls_fingerprint.clone();
                     }
                     updated.alerts = camera.alerts;
+                    updated.camera_name = camera.camera_name.clone();
                     state.save_camera(updated, password, handle)
                 }
                 Err(message) => handle.set_error(&message),
@@ -1248,6 +1289,7 @@ fn camera_from_fields(id: String, fields: Fields) -> Result<(SavedCamera, Option
         rtsp_url,
         tls_fingerprint: None,
         alerts: false,
+        camera_name: None,
     };
     Ok((camera, password))
 }

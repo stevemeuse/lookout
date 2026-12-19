@@ -40,14 +40,41 @@ pub struct SavedCamera {
     /// Watch the camera's events and notify about motion, people and rings.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub alerts: bool,
+    /// The name the camera last reported for itself (`odm:name`), to tell
+    /// a name the camera gave from one the user chose.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub camera_name: Option<String>,
 }
 
 impl SavedCamera {
-    /// Same camera, reached the same way and shown under the same name:
-    /// a running stream or event subscription for it is still valid.
+    /// Same camera, reached the same way: a running stream or event
+    /// subscription for it is still valid (a new name does not matter).
     pub fn same_connection(&self, other: &SavedCamera) -> bool {
-        (&self.id, &self.name, &self.host, &self.username, &self.device_url, &self.rtsp_url)
-            == (&other.id, &other.name, &other.host, &other.username, &other.device_url, &other.rtsp_url)
+        (&self.id, &self.host, &self.username, &self.device_url, &self.rtsp_url)
+            == (&other.id, &other.host, &other.username, &other.device_url, &other.rtsp_url)
+    }
+
+    /// Take the name the camera reports for itself, unless the user named
+    /// it in Lookout. A name counts as the user's unless it is a model name
+    /// (`defaults`, e.g. "E1 Zoom", "E1Zoom") or the camera's own last name.
+    /// Returns whether anything to save changed.
+    pub fn adopt_name(&mut self, reported: &str, defaults: &[&str]) -> bool {
+        let reported = reported.trim();
+        if reported.is_empty() {
+            return false;
+        }
+        let is_default = defaults.iter().any(|d| loosely_equal(d, &self.name))
+            || self.camera_name.as_deref().is_some_and(|c| loosely_equal(c, &self.name));
+        let mut changed = false;
+        if is_default && self.name != reported {
+            self.name = reported.to_string();
+            changed = true;
+        }
+        if self.camera_name.as_deref() != Some(reported) {
+            self.camera_name = Some(reported.to_string());
+            changed = true;
+        }
+        changed
     }
 
     /// The ONVIF device service to ask, assuming Reolink's port 8000 when
@@ -56,5 +83,54 @@ impl SavedCamera {
         self.device_url
             .clone()
             .unwrap_or_else(|| format!("http://{}:8000/onvif/device_service", self.host))
+    }
+}
+
+/// Equal ignoring case, spaces and punctuation: "E1 Zoom" = "E1Zoom".
+fn loosely_equal(a: &str, b: &str) -> bool {
+    let simple = |s: &str| s.chars().filter(|c| c.is_alphanumeric()).flat_map(char::to_lowercase).collect::<String>();
+    simple(a) == simple(b)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn camera(name: &str) -> SavedCamera {
+        SavedCamera {
+            id: "x".into(),
+            name: name.into(),
+            host: "192.0.2.1".into(),
+            username: "admin".into(),
+            device_url: None,
+            rtsp_url: None,
+            tls_fingerprint: None,
+            alerts: false,
+            camera_name: None,
+        }
+    }
+
+    #[test]
+    fn model_names_give_way_to_the_cameras_name() {
+        let mut c = camera("E1Zoom");
+        assert!(c.adopt_name("Shed Camera", &["E1 Zoom", "E1Zoom"]));
+        assert_eq!(c.name, "Shed Camera");
+        // Renamed on the camera later: follow it.
+        assert!(c.adopt_name("Workshop", &["E1 Zoom"]));
+        assert_eq!(c.name, "Workshop");
+        // Nothing new: nothing to save.
+        assert!(!c.adopt_name("Workshop", &["E1 Zoom"]));
+    }
+
+    #[test]
+    fn the_users_names_stay() {
+        let mut c = camera("Shop bench");
+        assert!(c.adopt_name("Shed Camera", &["E1 Zoom", "E1Zoom"]));
+        assert_eq!(c.name, "Shop bench", "the user's own name");
+        assert_eq!(c.camera_name.as_deref(), Some("Shed Camera"));
+        // Doorbell: "ReolinkVideoDoorbell" is its hardware name.
+        let mut d = camera("ReolinkVideoDoorbell");
+        d.adopt_name("Front door", &["Reolink Video Doorbell", "ReolinkVideoDoorbell"]);
+        assert_eq!(d.name, "Front door");
     }
 }

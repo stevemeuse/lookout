@@ -42,6 +42,12 @@ pub struct DeviceInfo {
     pub model: String,
     pub firmware: String,
     pub serial: String,
+    /// The name set on the camera (Reolink: the same as its video overlay
+    /// and the name in the Reolink app), from the `odm:name:` scope.
+    pub name: Option<String>,
+    /// From the `onvif://www.onvif.org/hardware/` scope, e.g. "E1Zoom"
+    /// where the model is "E1 Zoom".
+    pub hardware: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -81,7 +87,11 @@ pub fn get_streams(device_url: &str, credentials: &Credentials) -> Result<Camera
     let caps = client.call(device_url, GET_MEDIA_CAPABILITIES, true)?;
     let media_url = parse_media_xaddr(&caps).unwrap_or_else(|| device_url.to_string());
 
-    let info = parse_device_info(&client.call(device_url, GET_DEVICE_INFORMATION, true)?)?;
+    let mut info = parse_device_info(&client.call(device_url, GET_DEVICE_INFORMATION, true)?)?;
+    // Optional: the streams work without it.
+    if let Ok(scopes) = client.call(device_url, GET_SCOPES, true) {
+        (info.name, info.hardware) = parse_scopes(&scopes);
+    }
 
     let mut profiles = parse_profiles(&client.call(&media_url, GET_PROFILES, true)?)?;
     if profiles.is_empty() {
@@ -177,6 +187,7 @@ const GET_MEDIA_CAPABILITIES: &str =
     "<tds:GetCapabilities><tds:Category>Media</tds:Category></tds:GetCapabilities>";
 const GET_DEVICE_INFORMATION: &str = "<tds:GetDeviceInformation/>";
 const GET_PROFILES: &str = "<trt:GetProfiles/>";
+const GET_SCOPES: &str = "<tds:GetScopes/>";
 
 fn get_stream_uri(profile_token: &str) -> String {
     format!(
@@ -275,7 +286,27 @@ fn parse_device_info(xml: &str) -> Result<DeviceInfo> {
         model: field("Model"),
         firmware: field("FirmwareVersion"),
         serial: field("SerialNumber"),
+        name: None,
+        hardware: None,
     })
+}
+
+/// (name, hardware) from a GetScopes reply. Each scope is one ScopeItem, so
+/// names keep their spaces ("odm:name:Back Door").
+fn parse_scopes(xml: &str) -> (Option<String>, Option<String>) {
+    let Ok(doc) = roxmltree::Document::parse(xml) else { return (None, None) };
+    let items: Vec<String> = doc
+        .descendants()
+        .filter(|n| n.tag_name().name() == "ScopeItem")
+        .filter_map(|n| n.text().map(|t| t.trim().to_string()))
+        .collect();
+    let name = items
+        .iter()
+        .find_map(|s| s.strip_prefix("odm:name:"))
+        .map(|n| n.trim().to_string())
+        .filter(|n| !n.is_empty());
+    let refs: Vec<&str> = items.iter().map(String::as_str).collect();
+    (name, crate::discovery::scope_value(&refs, "hardware"))
 }
 
 /// Video profiles, without their URIs (those need one call each).
@@ -367,6 +398,20 @@ fn civil_from_days(z: i64) -> (i64, i64, i64) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reads_name_and_hardware_scopes() {
+        // The doorbell's GetScopes reply (trimmed).
+        let xml = r#"<s:Envelope xmlns:s="http://www.w3.org/2003/05/soap-envelope" xmlns:tds="http://www.onvif.org/ver10/device/wsdl" xmlns:tt="http://www.onvif.org/ver10/schema"><s:Body><tds:GetScopesResponse>
+<tds:Scopes><tt:ScopeDef>Fixed</tt:ScopeDef><tt:ScopeItem>onvif://www.onvif.org/name/IPC-BO</tt:ScopeItem></tds:Scopes>
+<tds:Scopes><tt:ScopeDef>Fixed</tt:ScopeDef><tt:ScopeItem>onvif://www.onvif.org/hardware/ReolinkVideoDoorbell</tt:ScopeItem></tds:Scopes>
+<tds:Scopes><tt:ScopeDef>Configurable</tt:ScopeDef><tt:ScopeItem>odm:name:Front door</tt:ScopeItem></tds:Scopes>
+</tds:GetScopesResponse></s:Body></s:Envelope>"#;
+        assert_eq!(parse_scopes(xml), (Some("Front door".into()), Some("ReolinkVideoDoorbell".into())));
+        // The Tapo has no odm:name.
+        let tapo = r#"<s:Envelope xmlns:s="http://www.w3.org/2003/05/soap-envelope" xmlns:tt="http://www.onvif.org/ver10/schema"><s:Body><GetScopesResponse><Scopes><tt:ScopeItem>onvif://www.onvif.org/name/C121</tt:ScopeItem></Scopes><Scopes><tt:ScopeItem>onvif://www.onvif.org/hardware/C121</tt:ScopeItem></Scopes></GetScopesResponse></s:Body></s:Envelope>"#;
+        assert_eq!(parse_scopes(tapo), (None, Some("C121".into())));
+    }
 
     // Replies below are written for these tests in the usual ONVIF shape,
     // not captured from a device.

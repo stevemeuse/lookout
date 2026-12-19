@@ -152,7 +152,7 @@ fn parse_probe_matches(xml: &str, from: SocketAddr) -> Vec<DiscoveredDevice> {
 }
 
 /// The decoded value of an `onvif://www.onvif.org/<key>/<value>` scope.
-fn scope_value(scopes: &[&str], key: &str) -> Option<String> {
+pub(crate) fn scope_value(scopes: &[&str], key: &str) -> Option<String> {
     let prefix = format!("onvif://www.onvif.org/{key}/");
     scopes
         .iter()
