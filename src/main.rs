@@ -218,7 +218,7 @@ fn print_events() -> anyhow::Result<()> {
     let mut subscription = onvif_events::Subscription::create(&device_url, &credentials)?;
     println!("Listening{}…", duration.map(|d| format!(" for {} s", d.as_secs())).unwrap_or_default());
     let start = Instant::now();
-    while duration.map_or(true, |d| start.elapsed() < d) {
+    while duration.is_none_or(|d| start.elapsed() < d) {
         for event in subscription.pull()? {
             let items = |list: &[(String, String)]| {
                 list.iter().map(|(k, v)| format!("{k}={v}")).collect::<Vec<_>>().join(" ")

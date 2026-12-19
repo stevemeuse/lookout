@@ -20,6 +20,13 @@ use crate::onvif_imaging::{self, Imaging, IrCut};
 use crate::reolink_api::{Reply, Session};
 use crate::secrets;
 
+/// `on_applied`: called after changes were saved on the camera.
+type OnApplied = Rc<dyn Fn(&str, Applied)>;
+/// Callbacks run when the value at a JSON pointer changes.
+type Listeners = Rc<RefCell<Vec<(String, Box<dyn Fn()>)>>>;
+/// A stream field: JSON key, label and how to show its value.
+type Field = (&'static str, &'static str, fn(&Value) -> String);
+
 /// One Get/Set command pair, e.g. GetImage/SetImage with key "Image".
 struct SectionDef {
     get: &'static str,
@@ -232,7 +239,7 @@ fn build_page(
     window: &gtk::Window,
     camera: SavedCamera,
     loaded: Vec<(&'static SectionDef, Reply)>,
-    on_applied: Rc<dyn Fn(&str, Applied)>,
+    on_applied: OnApplied,
 ) -> gtk::Box {
     let sections: Vec<Section> = loaded
         .into_iter()
@@ -349,7 +356,7 @@ fn build_onvif_page(
     window: &gtk::Window,
     camera: SavedCamera,
     imaging: Imaging,
-    on_applied: Rc<dyn Fn(&str, Applied)>,
+    on_applied: OnApplied,
 ) -> gtk::Box {
     let original = Rc::new(RefCell::new(imaging.clone()));
     let edited = Rc::new(RefCell::new(imaging));
@@ -503,7 +510,7 @@ fn add_encoding(form: &Form, enc: &Section, stream: &'static str, title: &str) {
     }
 
     let stream_range = encoding_range(&range, &current_size(), stream).cloned().unwrap_or(Value::Null);
-    let fields: [(&str, &str, fn(&Value) -> String); 3] = [
+    let fields: [Field; 3] = [
         ("vType", "Codec", |v| v.as_str().unwrap_or_default().to_uppercase().replace("H26", "H.26")),
         ("frameRate", "Frame rate", |v| format!("{} fps", v)),
         ("bitRate", "Bitrate", |v| format!("{} kbps", v)),
@@ -536,7 +543,7 @@ struct Form {
     grid: gtk::Grid,
     rows: std::cell::Cell<i32>,
     /// Callbacks to run when the value at a pointer changes.
-    listeners: Rc<RefCell<Vec<(String, Box<dyn Fn()>)>>>,
+    listeners: Listeners,
 }
 
 impl Form {
@@ -602,7 +609,7 @@ impl Form {
         self.listeners.borrow_mut().push((pointer.to_string(), Box::new(callback)));
     }
 
-    fn notify(listeners: &Rc<RefCell<Vec<(String, Box<dyn Fn()>)>>>, pointer: &str) {
+    fn notify(listeners: &Listeners, pointer: &str) {
         for (p, callback) in listeners.borrow().iter() {
             if p == pointer {
                 callback();

@@ -138,7 +138,7 @@ impl Player {
         let watch = bus.add_watch_local(move |_, msg| {
             match msg.view() {
                 gst::MessageView::Error(err) => {
-                    let message = user_message(&err);
+                    let message = user_message(err);
                     eprintln!("lookout: {message} ({:?})", err.debug());
                     on_error(message);
                 }

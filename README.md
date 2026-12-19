@@ -1,5 +1,7 @@
 # Lookout
 
+[![CI](https://github.com/stevemeuse/lookout/actions/workflows/ci.yml/badge.svg)](https://github.com/stevemeuse/lookout/actions/workflows/ci.yml)
+
 A Linux desktop client for IP cameras: live view of one camera or a grid of
 up to nine, ONVIF discovery, motion alerts, camera settings, and pan/tilt/zoom
 controls. Built with Rust, GTK4 and GStreamer, with hardware decoding on NVIDIA
