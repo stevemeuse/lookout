@@ -1,7 +1,9 @@
 mod camera;
+mod config;
 mod discovery;
 mod onvif;
 mod reolink;
+mod secrets;
 mod ui;
 mod video;
 

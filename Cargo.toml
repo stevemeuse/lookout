@@ -17,6 +17,9 @@ uuid = { version = "1.29.3", features = ["v4"] }
 ureq = { version = "3.6.0", default-features = false }
 sha1 = "0.11.0"
 base64 = "0.23.1"
+libsecret = "0.8"
+toml = "1.2.3"
+serde = { version = "1.0.230", features = ["derive"] }
 
 [profile.release]
 lto = "thin"

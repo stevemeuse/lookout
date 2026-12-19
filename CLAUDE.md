@@ -46,3 +46,6 @@ Capabilities:
 - `mp-cam --discover` prints the ONVIF cameras found on the network. Reolink devices all report the name scope "IPC-BO", so the hardware model is shown instead. Also tested with a non-Reolink ONVIF camera (Tapo C121, ONVIF on port 2020; Reolink uses 8000)
 - `MP_CAM_PASSWORD=... mp-cam --probe <IP or device service URL> [user]` prints what a camera reports over ONVIF (device info, profiles, stream URLs). A bare IP assumes Reolink's ONVIF port 8000
 - ONVIF quirks seen in testing: the Reolink doorbell answers a bad password with HTTP 401 and a fault code other than NotAuthorized; GetCapabilities works without authentication on both Reolink and the C121
+- Saved cameras live in `~/.config/mp-cam/cameras.toml` (no passwords). Passwords are in the keyring under the schema `io.github.mpcam.Camera`, keyed by the `camera-id` attribute. Discovered cameras use their ONVIF endpoint (`urn:uuid:...`) as id, so they are followed across IP changes
+- To test the UI without touching the real config, set `XDG_CONFIG_HOME` to a scratch folder. `cargo test -- --ignored` runs the keyring test, which writes and deletes a test entry in the real keyring
+- libsecret is pinned to 0.8: 0.9 depends on glib 0.22, but gtk4 0.10 uses glib 0.21
