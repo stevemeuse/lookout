@@ -162,11 +162,12 @@ pub fn build_main_window(app: &gtk::Application, initial: Option<&str>) {
         }
     };
 
+    let settings = Settings::load();
     let state = Rc::new(State {
         window: OnceCell::new(),
         main_stream: gtk::ToggleButton::builder()
             .label("Main stream")
-            .active(true)
+            .active(settings.main_stream)
             .tooltip_text("Single view in full resolution. Off: the camera's low-resolution substream.")
             .css_classes(["lookout-pill"])
             .build(),
@@ -187,7 +188,7 @@ pub fn build_main_window(app: &gtk::Application, initial: Option<&str>) {
             .build(),
         tiles: RefCell::default(),
         tiles_running: Cell::new(false),
-        last_single: RefCell::default(),
+        last_single: RefCell::new(settings.camera.clone()),
         picture: gtk::Picture::builder()
             .content_fit(gtk::ContentFit::Contain)
             .build(),
@@ -212,11 +213,11 @@ pub fn build_main_window(app: &gtk::Application, initial: Option<&str>) {
         ptz: OnceCell::new(),
         controls_button: gtk::ToggleButton::builder()
             .label("Controls")
-            .active(true)
+            .active(settings.show_controls)
             .tooltip_text("Pan, tilt, zoom and focus")
             .css_classes(["lookout-pill"])
             .build(),
-        settings: RefCell::new(Settings::load()),
+        settings: RefCell::new(settings),
     });
     let ptz = PtzPanel::new(&state.controls_button, {
         let state = Rc::downgrade(&state);
@@ -260,6 +261,7 @@ pub fn build_main_window(app: &gtk::Application, initial: Option<&str>) {
         .end_child(&state.view)
         .resize_start_child(false)
         .shrink_start_child(false)
+        .position(state.settings.borrow().sidebar_width)
         .build();
     let _ = state.sidebar.set(sidebar);
     state.refresh_sidebar();
@@ -293,9 +295,11 @@ pub fn build_main_window(app: &gtk::Application, initial: Option<&str>) {
     add_actions(&state, app);
     window.connect_close_request({
         let state = Rc::downgrade(&state);
+        let paned = paned.clone();
         move |window| {
             if let Some(state) = state.upgrade() {
                 let mut settings = state.settings.borrow_mut();
+                settings.sidebar_width = paned.position();
                 settings.window_maximized = window.is_maximized();
                 if !window.is_maximized() {
                     let (w, h) = window.default_size();
@@ -335,9 +339,18 @@ pub fn build_main_window(app: &gtk::Application, initial: Option<&str>) {
     });
     app.add_action(&open_camera);
 
+    state.controls_button.connect_toggled({
+        let state = Rc::downgrade(&state);
+        move |button| {
+            if let Some(state) = state.upgrade() {
+                state.update_settings(|s| s.show_controls = button.is_active());
+            }
+        }
+    });
     state.main_stream.connect_toggled({
         let state = state.clone();
-        move |_| {
+        move |button| {
+            state.update_settings(|s| s.main_stream = button.is_active());
             let current = state.current.borrow().clone();
             if let Some(id) = current {
                 state.open(&id);
@@ -404,11 +417,21 @@ pub fn build_main_window(app: &gtk::Application, initial: Option<&str>) {
     // Otherwise the first sidebar row takes focus and looks selected.
     state.grid_button.grab_focus();
 
+    // Back to how the window was left: the single view of the same camera,
+    // or the grid. A camera given on the command line comes first. (Read
+    // before building the grid, which switches to it and saves that.)
+    let previous = {
+        let settings = state.settings.borrow();
+        (settings.view == "single").then(|| settings.camera.clone()).flatten()
+    };
     state.rebuild_grid(None);
     if let Some(problem) = config_problem {
         state.show(Look::Error, "Could not read the saved cameras", &problem);
     } else {
-        state.show_grid();
+        match previous.filter(|id| initial.is_none() && state.camera(id).is_some()) {
+            Some(id) => state.show_single(&id),
+            None => state.show_grid(),
+        }
     }
 
     // `lookout <URI>` plays it without saving; `lookout <IP>` opens Add.
@@ -432,6 +455,19 @@ impl State {
         self.sidebar()
             .set_cameras(&self.config.borrow().cameras, &self.discovered.borrow());
         self.sidebar().select(self.current.borrow().as_deref());
+    }
+
+    /// Change and save the settings, if that changes anything (the file is
+    /// small; saving at once means a crash loses nothing).
+    fn update_settings(&self, change: impl FnOnce(&mut Settings)) {
+        let mut settings = self.settings.borrow_mut();
+        let before = settings.clone();
+        change(&mut settings);
+        if *settings != before {
+            if let Err(err) = settings.save() {
+                eprintln!("lookout: {err:#}");
+            }
+        }
     }
 
     /// Show (or clear) a camera's problem in the sidebar and the status bar.
@@ -626,6 +662,7 @@ impl State {
         self.window().set_title(Some(APP_NAME));
         self.mode.set(Mode::Grid);
         self.set_grid_button(true);
+        self.update_settings(|s| s.view = "grid".into());
         let count = self.tiles.borrow().len();
         if count == 0 {
             self.show(
@@ -656,6 +693,10 @@ impl State {
         }
         self.mode.set(Mode::Single);
         self.set_grid_button(false);
+        self.update_settings(|s| {
+            s.view = "single".into();
+            s.camera = Some(id.to_string());
+        });
         self.open(id);
     }
 

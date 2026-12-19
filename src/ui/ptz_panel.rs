@@ -12,7 +12,7 @@ use gtk::prelude::*;
 use gtk::glib;
 
 use crate::camera::{Credentials, SavedCamera};
-use crate::ptz::{self, Abilities, Command, Direction, Position, Update};
+use crate::ptz::{self, Abilities, Command, Direction, Position, Preset, Update};
 
 /// Wait this long after a slider stops moving before sending the position.
 const SLIDER_DELAY: Duration = Duration::from_millis(250);
@@ -36,6 +36,11 @@ struct Inner {
     zoom: gtk::Scale,
     focus_row: gtk::Box,
     focus: gtk::Scale,
+    presets_row: gtk::Box,
+    /// One pill per saved preset.
+    preset_buttons: gtk::FlowBox,
+    add_preset: gtk::MenuButton,
+    presets: RefCell<Vec<Preset>>,
     message: gtk::Label,
     commands: RefCell<Option<async_channel::Sender<Command>>>,
     /// Bumped on every connect; updates from an older camera are ignored.
@@ -78,8 +83,10 @@ impl PtzPanel {
             .spacing(6)
             .valign(gtk::Align::Center)
             .build();
+        let (presets_row, preset_buttons, add_preset, preset_name) = presets_row();
         sliders.append(&zoom_row);
         sliders.append(&focus_row);
+        sliders.append(&presets_row);
         sliders.append(&message);
         widget.append(&move_pad);
         widget.append(&sliders);
@@ -92,6 +99,10 @@ impl PtzPanel {
             zoom,
             focus_row,
             focus,
+            presets_row,
+            preset_buttons,
+            add_preset,
+            presets: RefCell::default(),
             message,
             commands: RefCell::default(),
             generation: Cell::new(0),
@@ -115,6 +126,7 @@ impl PtzPanel {
         hold(&zoom_steps[1], &inner, Command::ZoomIn);
         hold(&focus_steps[0], &inner, Command::FocusNear);
         hold(&focus_steps[1], &inner, Command::FocusFar);
+        connect_add_preset(&inner, &preset_name);
         connect_slider(&inner, &inner.zoom, Command::ZoomTo);
         connect_slider(&inner, &inner.focus, Command::FocusTo);
         toggle.connect_toggled({
@@ -147,13 +159,15 @@ impl PtzPanel {
                     break;
                 }
                 match update {
-                    Update::Ready { abilities, position, fingerprint } => {
+                    Update::Ready { abilities, position, presets, fingerprint } => {
                         if let Some(fingerprint) = fingerprint {
                             (inner.on_fingerprint)(&id, fingerprint);
                         }
                         inner.show(&abilities, &position);
+                        Inner::set_presets(&inner, presets);
                     }
                     Update::Position(position) => inner.set_position(&position),
+                    Update::Presets(presets) => Inner::set_presets(&inner, presets),
                     Update::Unavailable(reason) => {
                         eprintln!("lookout: {name}: no camera controls ({reason})");
                         inner.without_controls.borrow_mut().insert(id.clone());
@@ -178,6 +192,7 @@ impl PtzPanel {
         if let Some(source) = inner.pending_slider.borrow_mut().take() {
             source.remove();
         }
+        inner.presets.borrow_mut().clear();
         inner.widget.set_visible(false);
         inner.toggle.set_visible(false);
     }
@@ -202,11 +217,44 @@ impl Inner {
         if let Some((min, max)) = abilities.focus {
             self.focus.set_range(min as f64, max as f64);
         }
+        self.presets_row.set_visible(abilities.presets);
         self.updating.set(false);
         self.set_position(position);
         self.message.set_visible(false);
         self.toggle.set_visible(true);
         self.widget.set_visible(self.toggle.is_active());
+    }
+
+    /// One pill per preset: click to go there; right-click to save the
+    /// current view over it or delete it.
+    fn set_presets(inner: &Rc<Inner>, presets: Vec<Preset>) {
+        while let Some(child) = inner.preset_buttons.first_child() {
+            inner.preset_buttons.remove(&child);
+        }
+        for preset in &presets {
+            let button = gtk::Button::builder()
+                .label(&preset.name)
+                .tooltip_text("Go to this view. Right-click: save the current view here, or delete.")
+                .css_classes(["lookout-pill"])
+                .build();
+            let weak = Rc::downgrade(inner);
+            let id = preset.id;
+            button.connect_clicked(move |_| {
+                if let Some(inner) = weak.upgrade() {
+                    inner.send(Command::GoToPreset(id));
+                }
+            });
+            preset_menu(inner, &button, preset);
+            inner.preset_buttons.insert(&button, -1);
+        }
+        let full = ptz::free_slot(&presets).is_none();
+        inner.add_preset.set_sensitive(!full);
+        inner.add_preset.set_tooltip_text(Some(if full {
+            "All 64 preset slots are in use"
+        } else {
+            "Save the current view as a preset"
+        }));
+        *inner.presets.borrow_mut() = presets;
     }
 
     fn set_position(&self, position: &Position) {
@@ -219,6 +267,111 @@ impl Inner {
         }
         self.updating.set(false);
     }
+}
+
+/// PRESETS  [Door] [Bench] … [+]
+fn presets_row() -> (gtk::Box, gtk::FlowBox, gtk::MenuButton, gtk::Entry) {
+    let row = gtk::Box::builder().spacing(6).build();
+    row.append(
+        &gtk::Label::builder()
+            .label("PRESETS")
+            .width_chars(6)
+            .xalign(0.0)
+            .valign(gtk::Align::Start)
+            .margin_top(6)
+            .css_classes(["lookout-label"])
+            .build(),
+    );
+    let buttons = gtk::FlowBox::builder()
+        .selection_mode(gtk::SelectionMode::None)
+        .max_children_per_line(5)
+        .column_spacing(4)
+        .row_spacing(4)
+        .hexpand(true)
+        .build();
+    row.append(&buttons);
+
+    let name = gtk::Entry::builder()
+        .placeholder_text("Name")
+        .max_length(ptz::PRESET_NAME_MAX as i32)
+        .activates_default(true)
+        .build();
+    let save = gtk::Button::builder().label("Save").css_classes(["lookout-pill"]).build();
+    let form = gtk::Box::builder().spacing(6).build();
+    form.append(&name);
+    form.append(&save);
+    let column = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(6).build();
+    column.append(&gtk::Label::builder().label("Save the current view as").xalign(0.0).build());
+    column.append(&form);
+    let popover = gtk::Popover::builder().child(&column).build();
+    popover.set_default_widget(Some(&save));
+    let add = gtk::MenuButton::builder()
+        .icon_name("list-add-symbolic")
+        .popover(&popover)
+        .valign(gtk::Align::Start)
+        .css_classes(["lookout-pill"])
+        .build();
+    // Save and Enter both submit; the handler is on the entry's "activate".
+    save.connect_clicked({
+        let name = name.clone();
+        move |_| name.emit_activate()
+    });
+    popover.connect_show({
+        let name = name.clone();
+        move |_| {
+            name.set_text("");
+            name.grab_focus();
+        }
+    });
+    row.append(&add);
+    (row, buttons, add, name)
+}
+
+fn connect_add_preset(inner: &Rc<Inner>, name: &gtk::Entry) {
+    let weak = Rc::downgrade(inner);
+    name.connect_activate(move |entry| {
+        let Some(inner) = weak.upgrade() else { return };
+        let text = entry.text().trim().to_string();
+        if text.is_empty() {
+            return;
+        }
+        let presets = inner.presets.borrow().clone();
+        // Same name: replace that preset rather than adding a twin.
+        let id = presets.iter().find(|p| p.name == text).map(|p| p.id).or_else(|| ptz::free_slot(&presets));
+        if let Some(id) = id {
+            inner.send(Command::SavePreset { id, name: text });
+        }
+        inner.add_preset.popdown();
+    });
+}
+
+/// Right-click menu on a preset pill.
+fn preset_menu(inner: &Rc<Inner>, button: &gtk::Button, preset: &Preset) {
+    let column = gtk::Box::builder().orientation(gtk::Orientation::Vertical).build();
+    let popover = gtk::Popover::builder().child(&column).build();
+    popover.set_parent(button);
+    // The popover is a child of the button: drop it with the button.
+    button.connect_destroy({
+        let popover = popover.clone();
+        move |_| popover.unparent()
+    });
+    for (label, command) in [
+        ("Save the current view here", Command::SavePreset { id: preset.id, name: preset.name.clone() }),
+        ("Delete", Command::DeletePreset(preset.id)),
+    ] {
+        let item = gtk::Button::builder().label(label).css_classes(["flat"]).build();
+        let (weak, popover) = (Rc::downgrade(inner), popover.clone());
+        item.connect_clicked(move |_| {
+            popover.popdown();
+            if let Some(inner) = weak.upgrade() {
+                inner.send(command.clone());
+            }
+        });
+        column.append(&item);
+    }
+    let right_click = gtk::GestureClick::builder().button(3).build();
+    right_click.connect_pressed(move |_, _, _, _| popover.popup());
+    button.add_controller(right_click);
 }
 
 fn slider() -> gtk::Scale {
@@ -266,7 +419,7 @@ fn hold(button: &gtk::Button, inner: &Rc<Inner>, command: Command) {
     let weak = Rc::downgrade(inner);
     gesture.connect_pressed(move |_, _, _, _| {
         if let Some(inner) = weak.upgrade() {
-            inner.send(command);
+            inner.send(command.clone());
         }
     });
     let weak = Rc::downgrade(inner);

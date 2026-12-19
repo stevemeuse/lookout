@@ -13,16 +13,36 @@ pub struct Settings {
     /// Menus, dialogs and title bar: "system" | "light" | "dark". The
     /// camera views are always dark.
     pub theme: String,
-    // --- session state
+    // --- session state: how the window was left, restored at start-up
     /// Main window size when it was last closed.
     pub window_width: i32,
     pub window_height: i32,
     pub window_maximized: bool,
+    /// Sidebar width in pixels.
+    pub sidebar_width: i32,
+    /// "grid" | "single"
+    pub view: String,
+    /// The camera last shown in single view (its id).
+    pub camera: Option<String>,
+    /// Single view plays the main stream (else the substream).
+    pub main_stream: bool,
+    /// The pan/tilt/zoom/focus panel is shown.
+    pub show_controls: bool,
 }
 
 impl Default for Settings {
     fn default() -> Self {
-        Self { theme: "system".into(), window_width: 1400, window_height: 820, window_maximized: false }
+        Self {
+            theme: "system".into(),
+            window_width: 1400,
+            window_height: 820,
+            window_maximized: false,
+            sidebar_width: 272,
+            view: "grid".into(),
+            camera: None,
+            main_stream: true,
+            show_controls: true,
+        }
     }
 }
 
