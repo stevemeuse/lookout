@@ -221,7 +221,7 @@ pub fn build_main_window(app: &gtk::Application, initial: Option<&str>) {
             .build(),
         sidebar_button: gtk::ToggleButton::builder()
             .label("Cameras")
-            .tooltip_text("Show or hide the camera list (F9)")
+            .tooltip_text("Show or hide the camera list (Ctrl+B)")
             .active(settings.show_sidebar)
             .css_classes(["lookout-pill"])
             .build(),
@@ -1234,7 +1234,7 @@ fn add_actions(state: &Rc<State>, app: &gtk::Application) {
         ("win.reconnect", &["<Control><Shift>r"]),
         ("win.view-grid", &["<Control>1"]),
         ("win.view-single", &["<Control>2"]),
-        ("win.show-sidebar", &["F9"]),
+        ("win.show-sidebar", &["<Control>b"]),
     ] {
         app.set_accels_for_action(action, keys);
     }
