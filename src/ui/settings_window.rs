@@ -14,6 +14,9 @@ use gtk::{gio, glib};
 use serde_json::{json, Value};
 
 use crate::camera::{Credentials, SavedCamera};
+use crate::https::CertificateChanged;
+use crate::onvif::NotAuthorized;
+use crate::onvif_imaging::{self, Imaging, IrCut};
 use crate::reolink_api::{Reply, Session};
 use crate::secrets;
 
@@ -77,7 +80,13 @@ pub fn show(
     glib::spawn_future_local(async move {
         let result = gio::spawn_blocking(move || load(&camera_for_load)).await;
         let (sections, fingerprint) = match result {
-            Ok(Ok(loaded)) => loaded,
+            Ok(Ok(Loaded::Reolink(sections, fingerprint))) => (sections, fingerprint),
+            Ok(Ok(Loaded::Onvif(imaging))) => {
+                let page = build_onvif_page(&window, camera, imaging, Rc::new(on_applied));
+                stack.add_named(&page, Some("settings"));
+                stack.set_visible_child_name("settings");
+                return;
+            }
             Ok(Err(err)) => {
                 eprintln!("lookout: {}: reading settings failed: {err:#}", camera.name);
                 stack.add_named(&centered_message(&explain(&err), false), Some("error"));
@@ -96,8 +105,54 @@ pub fn show(
     });
 }
 
+enum Loaded {
+    /// Reolink's web API: its sections, and the certificate's fingerprint.
+    Reolink(Vec<(&'static SectionDef, Reply)>, String),
+    /// No Reolink web API (the doorbell, other brands): ONVIF imaging.
+    Onvif(Imaging),
+}
+
+/// Off the main thread: Reolink's web API if the camera has it, else the
+/// ONVIF imaging settings.
+fn load(camera: &SavedCamera) -> Result<Loaded> {
+    match load_reolink(camera) {
+        Ok((sections, fingerprint)) => Ok(Loaded::Reolink(sections, fingerprint)),
+        Err(err) if no_reolink_api(&err) => {
+            eprintln!("lookout: {}: no Reolink web API ({err:#}); using ONVIF imaging", camera.name);
+            let credentials = credentials(camera)?;
+            onvif_imaging::Target::connect(&camera.onvif_url(), &credentials)
+                .and_then(|target| target.read())
+                .map(Loaded::Onvif)
+                .map_err(|onvif_err| {
+                    onvif_err.context(format!("no Reolink web API ({err:#}), and ONVIF imaging failed"))
+                })
+        }
+        Err(err) => Err(err),
+    }
+}
+
+/// The camera does not speak Reolink's web API (nothing on port 443, or
+/// something else there). A refused login or a changed certificate is not
+/// that: those are shown, never worked around.
+fn no_reolink_api(err: &anyhow::Error) -> bool {
+    if err.chain().any(|e| e.is::<CertificateChanged>() || e.is::<NotAuthorized>()) {
+        return false;
+    }
+    let text = format!("{err:#}");
+    [
+        "could not connect",
+        "TLS handshake",
+        "reading the camera's reply",
+        "incomplete HTTP reply",
+        "bad HTTP status line",
+        "not JSON",
+    ]
+    .iter()
+    .any(|sign| text.contains(sign))
+}
+
 /// Off the main thread: log in, read every section with its range.
-fn load(camera: &SavedCamera) -> Result<(Vec<(&'static SectionDef, Reply)>, String)> {
+fn load_reolink(camera: &SavedCamera) -> Result<(Vec<(&'static SectionDef, Reply)>, String)> {
     let credentials = credentials(camera)?;
     let session = Session::login(&camera.host, &credentials, camera.tls_fingerprint.as_deref())?;
     let mut sections = Vec::new();
@@ -242,26 +297,11 @@ fn build_page(
         notebook.append_page(&form.widget(), Some(&gtk::Label::new(Some("On-screen text"))));
     }
 
-    let status = gtk::Label::builder().xalign(0.0).hexpand(true).wrap(true).build();
-    let close = gtk::Button::with_label("Close");
-    let apply_button = gtk::Button::builder()
-        .label("Apply")
-        .css_classes(["suggested-action"])
-        .build();
-    let buttons = gtk::Box::builder().spacing(8).margin_start(12).margin_end(12).margin_top(8).margin_bottom(12).build();
-    buttons.append(&status);
-    buttons.append(&close);
-    buttons.append(&apply_button);
-
+    let (buttons, status, apply_button) = button_row(window);
     let page = gtk::Box::new(gtk::Orientation::Vertical, 0);
     page.append(&notebook);
     page.append(&buttons);
     notebook.set_vexpand(true);
-
-    close.connect_clicked({
-        let window = window.clone();
-        move |_| window.close()
-    });
 
     let sections = Rc::new(sections);
     apply_button.connect_clicked(move |button| {
@@ -301,6 +341,114 @@ fn build_page(
         });
     });
     page
+}
+
+// ---- The ONVIF page (image settings only) ----
+
+fn build_onvif_page(
+    window: &gtk::Window,
+    camera: SavedCamera,
+    imaging: Imaging,
+    on_applied: Rc<dyn Fn(&str, Applied)>,
+) -> gtk::Box {
+    let original = Rc::new(RefCell::new(imaging.clone()));
+    let edited = Rc::new(RefCell::new(imaging));
+    let form = Form::new();
+    form.add_note("This camera has no Reolink web API, so only the image settings it offers over ONVIF are shown here.");
+
+    let level_count = edited.borrow().levels.len();
+    for index in 0..level_count {
+        let level = edited.borrow().levels[index].clone();
+        let scale = gtk::Scale::with_range(gtk::Orientation::Horizontal, level.min, level.max, 1.0);
+        scale.set_value(level.value);
+        scale.set_draw_value(true);
+        scale.set_digits(0);
+        let edited = edited.clone();
+        scale.connect_value_changed(move |s| edited.borrow_mut().levels[index].value = s.value().round());
+        form.add_row(level.label, &scale);
+    }
+    let ir_modes = edited.borrow().ir_cut.as_ref().map(|c| (c.modes.clone(), c.mode.clone()));
+    if let Some((modes, mode)) = ir_modes {
+        let labels: Vec<String> = modes.iter().map(|m| IrCut::label(m)).collect();
+        let labels: Vec<&str> = labels.iter().map(String::as_str).collect();
+        let dropdown = gtk::DropDown::from_strings(&labels);
+        dropdown.set_selected(modes.iter().position(|m| *m == mode).unwrap_or(0) as u32);
+        let edited = edited.clone();
+        dropdown.connect_selected_notify(move |d| {
+            if let (Some(mode), Some(ir)) = (modes.get(d.selected() as usize), edited.borrow_mut().ir_cut.as_mut()) {
+                ir.mode = mode.clone();
+            }
+        });
+        form.add_row("Day/night", &dropdown);
+    }
+    if form.is_empty() {
+        form.add_note("The camera reports no image settings that can be changed.");
+    }
+
+    let notebook = gtk::Notebook::new();
+    notebook.append_page(&form.widget(), Some(&gtk::Label::new(Some("Image"))));
+    notebook.set_vexpand(true);
+    let (buttons, status, apply_button) = button_row(window);
+    let page = gtk::Box::new(gtk::Orientation::Vertical, 0);
+    page.append(&notebook);
+    page.append(&buttons);
+
+    apply_button.connect_clicked(move |button| {
+        let changed = edited.borrow().clone();
+        if changed == *original.borrow() {
+            status.set_label("Nothing changed.");
+            return;
+        }
+        button.set_sensitive(false);
+        status.set_label("Saving…");
+        let (camera, button, status, original, on_applied) =
+            (camera.clone(), button.clone(), status.clone(), original.clone(), on_applied.clone());
+        glib::spawn_future_local(async move {
+            let for_thread = (camera.clone(), changed.clone());
+            let result = gio::spawn_blocking(move || {
+                let (camera, changed) = for_thread;
+                let target = onvif_imaging::Target::connect(&camera.onvif_url(), &credentials(&camera)?)?;
+                target.write(&changed)?;
+                // Read back: a camera may accept the call but ignore a value.
+                target.read()
+            })
+            .await;
+            button.set_sensitive(true);
+            match result {
+                Ok(Ok(now)) => {
+                    if now == changed {
+                        status.set_label("Saved.");
+                    } else {
+                        status.set_label("Saved, but the camera did not take every change.");
+                    }
+                    *original.borrow_mut() = now;
+                    on_applied(&camera.id, Applied { encoding_changed: false });
+                }
+                Ok(Err(err)) => {
+                    eprintln!("lookout: {}: saving image settings failed: {err:#}", camera.name);
+                    status.set_label(&format!("Not saved: {err:#}"));
+                }
+                Err(_) => status.set_label("Saving crashed."),
+            }
+        });
+    });
+    page
+}
+
+/// Status text, Close and Apply, along the bottom of a settings page.
+fn button_row(window: &gtk::Window) -> (gtk::Box, gtk::Label, gtk::Button) {
+    let status = gtk::Label::builder().xalign(0.0).hexpand(true).wrap(true).build();
+    let close = gtk::Button::with_label("Close");
+    let apply_button = gtk::Button::builder().label("Apply").css_classes(["suggested-action"]).build();
+    let buttons = gtk::Box::builder().spacing(8).margin_start(12).margin_end(12).margin_top(8).margin_bottom(12).build();
+    buttons.append(&status);
+    buttons.append(&close);
+    buttons.append(&apply_button);
+    close.connect_clicked({
+        let window = window.clone();
+        move |_| window.close()
+    });
+    (buttons, status, apply_button)
 }
 
 /// The Set command's parameter: the edited object under its key, with the

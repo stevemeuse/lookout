@@ -4,6 +4,7 @@ mod discovery;
 mod https;
 mod onvif;
 mod onvif_events;
+mod onvif_imaging;
 mod migrate;
 mod reolink;
 mod reolink_api;
@@ -25,6 +26,7 @@ usage: lookout [camera IP | stream URI]
                                           read a setting with Reolink's web API
        lookout --events <camera> [seconds]
                                           list a camera's events as they arrive
+       lookout --imaging <camera>         a camera's ONVIF image settings
        lookout --version | --help
 
 <camera> is a saved camera's IP address, name or id.
@@ -60,6 +62,8 @@ fn main() -> anyhow::Result<()> {
         // `--events <saved camera's IP, name or id> [seconds]`: list the
         // camera's event topics, then print events as they arrive.
         Some("--events") => return print_events(),
+        // `--imaging <saved camera>`: ONVIF imaging settings and their ranges (read-only).
+        Some("--imaging") => return print_imaging(),
         _ => {}
     }
 
@@ -79,7 +83,15 @@ fn main() -> anyhow::Result<()> {
     let initial = std::env::args().nth(1);
 
     let app = gtk::Application::builder().application_id(APP_ID).build();
-    app.connect_activate(move |app| ui::build_main_window(app, initial.as_deref()));
+    app.connect_activate(move |app| {
+        // Started again while running: GTK hands the start over to the
+        // running Lookout, which shows its window rather than a second grid.
+        if let Some(window) = app.windows().first() {
+            window.present();
+            return;
+        }
+        ui::build_main_window(app, initial.as_deref())
+    });
     // GTK must not parse our arguments.
     app.run_with_args::<&str>(&[]);
     Ok(())
@@ -217,4 +229,20 @@ fn print_events() -> anyhow::Result<()> {
         std::io::stdout().flush()?;
     }
     subscription.unsubscribe()
+}
+
+fn print_imaging() -> anyhow::Result<()> {
+    let args: Vec<String> = std::env::args().skip(2).collect();
+    let Some(target) = args.first() else { anyhow::bail!("usage: lookout --imaging <saved camera's IP, name or id>") };
+    let (camera, credentials) = saved_camera(target)?;
+    let imaging = onvif_imaging::Target::connect(&camera.onvif_url(), &credentials)?.read()?;
+    println!("{}: ONVIF imaging settings", camera.name);
+    for level in &imaging.levels {
+        println!("  {:<12} {:>5}   ({} to {})", level.label, level.value, level.min, level.max);
+    }
+    match &imaging.ir_cut {
+        Some(ir) => println!("  {:<12} {:>5}   ({})", "IR cut", ir.mode, ir.modes.join(", ")),
+        None => println!("  (no IR cut filter setting)"),
+    }
+    Ok(())
 }
