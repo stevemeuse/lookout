@@ -21,7 +21,7 @@ Capabilities:
 ## Decisions (2026-12-19)
 
 - Stack: Rust + GTK4 (gtk4-rs), desktop GUI app (no daemon)
-- Video: GStreamer (gstreamer-rs); hardware decoding through NVDEC (nvh264dec/nvh265dec) on NVIDIA, with a software fallback
+- Video: GStreamer (gstreamer-rs); hardware decoding through NVDEC (nvh264dec/nvh265dec) on NVIDIA, VA-API (vah264dec/vah265dec) on Intel/AMD, software as the fallback
 - Target system: Ubuntu/Debian on X11 with an NVIDIA GPU; package as .deb
 - Credentials: system keyring through the Secret Service API (never plain text)
 - Test hardware: wired Reolink PoE/WiFi cameras and a Reolink Video Doorbell
@@ -46,7 +46,8 @@ Capabilities:
 - The gtk4paintablesink plugin is not packaged on Mint 22 / Ubuntu 24.04: it is built in from the `gst-plugin-gtk4` crate (library name `gstgtk4`)
 - NVDEC can only hand GPU frames to GTK with a desktop GL context, so main.rs sets `GDK_DEBUG=gl-prefer-gl`. GTK's default GLES context makes nvh264dec fall back to system memory, and `GDK_DEBUG=gl-glx` segfaults on the NVIDIA driver
 - Do not put glsinkbin in front of gtk4paintablesink: its GL elements fail to find a GL context here (seen on reconnect). gtk4paintablesink takes NVDEC GL frames directly
-- `LOOKOUT_HWDEC=0` forces software decoding
+- `LOOKOUT_HWDEC` = auto (default: NVDEC, then VA-API, then software), nvdec, va, or software/0 (`video::choose_decoders` sets ranks; NVDEC and VA both default to primary+1, so the tie needed breaking, and `0` used to leave NVDEC on). Each stream logs "decoding with <element> (<kind>), frames reach GTK in <memory>"; single view shows the kind in the status line
+- Finding (2026-12-19): frames reach GTK in system memory from every decoder, NVDEC included (GTK's EGL context does not take NVDEC's GL output: not-negotiated even linked directly, so the GL notes above are not what happens now). GPU-to-GTK handoff (NVDEC GL, VA DMA-BUF) is open work. Measured on the 9 real cameras (substreams): NVDEC 7% CPU, 289 MB NVIDIA memory; VA-API on the Ryzen 7950X iGPU 6% CPU, 154 MB VRAM with one shared VA display (9%, 187 MB without); software 15%
 - `lookout --discover` prints the ONVIF cameras found on the network. Reolink devices all report the name scope "IPC-BO", so the hardware model is shown instead. Also tested with a non-Reolink ONVIF camera (Tapo C121, ONVIF on port 2020; Reolink uses 8000)
 - `LOOKOUT_PASSWORD=... lookout --probe <IP or device service URL> [user]` prints what a camera reports over ONVIF (device info, profiles, stream URLs). A bare IP assumes Reolink's ONVIF port 8000
 - ONVIF quirks seen in testing: the Reolink doorbell answers a bad password with HTTP 401 and a fault code other than NotAuthorized; GetCapabilities works without authentication on both Reolink and the C121
@@ -54,7 +55,7 @@ Capabilities:
 - To test the UI without touching the real config, set `XDG_CONFIG_HOME` to a scratch folder. `cargo test -- --ignored` runs the keyring test, which writes and deletes a test entry in the real keyring
 - libsecret is pinned to 0.8: 0.9 depends on glib 0.22, but gtk4 0.10 uses glib 0.21
 - libsecret must not be called from several threads at once (the first concurrent calls race to register its GTypes, and lookups then find nothing): `secrets.rs` serializes every call. Regression test: `cargo test parallel_first_calls -- --ignored`
-- All pipelines share the first CUDA context (bus sync handler in `video.rs`). With one context per pipeline, the 9-camera grid used 1.6 GB of GPU memory and 1.7 GB of RAM; shared: 290 MB and 550 MB, about 6% of one CPU core, NVDEC about 2.5%
+- All pipelines share the first CUDA context and the first VA display (bus sync handler in `video.rs`). With one context per pipeline, the 9-camera grid used 1.6 GB of GPU memory and 1.7 GB of RAM; shared: 290 MB and 550 MB, about 6% of one CPU core, NVDEC about 2.5%
 - Grid tiles play substreams and reconnect on their own (5 s, doubling up to 60 s), except after a login failure. Switching to single view stops all tiles
 - Camera settings (Reolink): the JSON web API over HTTPS (443) in `reolink_api.rs`, through `https.rs`, which pins each camera's certificate fingerprint on first use (`tls_fingerprint` in cameras.toml). Reolink certificates are X.509 v1 (rustls/webpki reject them, hence OpenSSL through native-tls) and mostly identical across devices (key in every firmware), so pinning is weak protection; ECDHE still stops passive sniffing
 - `lookout --reolink <camera> <GetCommand> [JSON] [--range]` is deliberately read-only (Get… only)

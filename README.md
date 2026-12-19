@@ -22,7 +22,7 @@ CC BY), not real feeds. Authors and licences: [screenshot credits](docs/screensh
 - **Live view**: one camera, or a grid of up to 3×3. Grid tiles play the
   substream and single view plays the main stream. Tiles reconnect on their
   own.
-- **Hardware decoding**: H.264/H.265 through NVDEC. All streams share one CUDA
+- **Hardware decoding**: H.264/H.265 through NVDEC on NVIDIA or VA-API on Intel and AMD. All streams share one CUDA
   context, so nine cameras use about 290 MB of GPU memory. If there's no
   NVIDIA GPU, Lookout decodes in software.
 - **Motion alerts**: ONVIF event subscriptions. A tile gets a red outline while
@@ -134,7 +134,7 @@ from the camera: they never change its settings.
 
 ### Environment variables
 
-- `LOOKOUT_HWDEC=0` turns off hardware decoding.
+- `LOOKOUT_HWDEC` picks the decoder: `auto` (NVIDIA, then VA-API, then software), `nvdec`, `va` or `software` (`0` also works).
 - `XDG_CONFIG_HOME` moves the config folder, which is handy for testing
   without touching your real camera list.
 

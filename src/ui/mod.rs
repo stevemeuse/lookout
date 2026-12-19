@@ -876,7 +876,14 @@ impl State {
             };
             if state.view.visible_child_name().as_deref() != Some("video") {
                 state.view.set_visible_child_name("video");
-                state.status.set_label(&format!("Playing {description}"));
+                let decoder = state.player.borrow().as_ref().and_then(|p| p.decoder());
+                match &decoder {
+                    Some(d) => {
+                        log_decoder(&name, d);
+                        state.status.set_label(&format!("Playing {description} · {}", d.kind()));
+                    }
+                    None => state.status.set_label(&format!("Playing {description}")),
+                }
                 if let Some(id) = &id {
                     state.set_problem(id, None);
                 }
@@ -1327,6 +1334,16 @@ fn camera_from_fields(id: String, fields: Fields) -> Result<(SavedCamera, Option
         camera_name: None,
     };
     Ok((camera, password))
+}
+
+/// Log which decoder a stream got, so hardware decoding is easy to check.
+pub(crate) fn log_decoder(camera: &str, decoder: &crate::video::DecoderInfo) {
+    eprintln!(
+        "lookout: {camera}: decoding with {} ({}), frames reach GTK in {}",
+        decoder.element,
+        decoder.kind(),
+        decoder.memory
+    );
 }
 
 #[cfg(test)]

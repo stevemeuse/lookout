@@ -31,7 +31,8 @@ usage: lookout [camera IP | stream URI]
        lookout --version | --help
 
 <camera> is a saved camera's IP address, name or id.
-LOOKOUT_HWDEC=0 turns off hardware video decoding.
+LOOKOUT_HWDEC picks the video decoder: auto (NVIDIA, then VA-API for Intel
+and AMD, then software), nvdec, va, or software (also 0).
 ";
 
 pub const APP_ID: &str = "io.github.stevemeuse.Lookout";
@@ -78,7 +79,7 @@ fn main() -> anyhow::Result<()> {
 
     gst::init()?;
     gstgtk4::plugin_register_static()?;
-    video::prefer_hardware_decoders();
+    video::choose_decoders(video::DecoderChoice::from_env()?);
 
     // Optional: `lookout <camera IP or URI>` connects at startup.
     let initial = std::env::args().nth(1);
