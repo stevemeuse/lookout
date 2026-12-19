@@ -4,6 +4,7 @@
 mod alerts;
 mod camera_dialog;
 mod connect;
+mod ptz_panel;
 mod settings_window;
 mod sidebar;
 mod style;
@@ -29,6 +30,7 @@ use camera_dialog::{Fields, Handle, Options};
 use connect::{ResolveError, StreamCache};
 use sidebar::{Event, Sidebar};
 use alerts::Alerts;
+use ptz_panel::PtzPanel;
 use theme::ThemeManager;
 use tile::Tile;
 
@@ -66,6 +68,10 @@ struct State {
     /// Current problems by camera id, for the connection label.
     problems: RefCell<HashMap<String, String>>,
     theme: OnceCell<Rc<ThemeManager>>,
+    /// Pan/tilt/zoom/focus over the single view, for cameras that have them.
+    ptz: OnceCell<PtzPanel>,
+    /// Status-bar pill showing or hiding `ptz`.
+    controls_button: gtk::ToggleButton,
     settings: RefCell<Settings>,
     sidebar: OnceCell<Sidebar>,
     config: RefCell<Config>,
@@ -203,9 +209,27 @@ pub fn build_main_window(app: &gtk::Application, initial: Option<&str>) {
         connection: gtk::Label::builder().margin_start(12).build(),
         problems: RefCell::default(),
         theme: OnceCell::new(),
+        ptz: OnceCell::new(),
+        controls_button: gtk::ToggleButton::builder()
+            .label("Controls")
+            .active(true)
+            .tooltip_text("Pan, tilt, zoom and focus")
+            .css_classes(["lookout-pill"])
+            .build(),
         settings: RefCell::new(Settings::load()),
     });
-    state.view.add_named(&state.picture, Some("video"));
+    let ptz = PtzPanel::new(&state.controls_button, {
+        let state = Rc::downgrade(&state);
+        Rc::new(move |id: &str, fingerprint: String| {
+            if let Some(state) = state.upgrade() {
+                state.remember_fingerprint(id, fingerprint);
+            }
+        })
+    });
+    let video = gtk::Overlay::builder().child(&state.picture).build();
+    video.add_overlay(&ptz.widget);
+    let _ = state.ptz.set(ptz);
+    state.view.add_named(&video, Some("video"));
     state.view.add_named(&state.message.widget, Some("message"));
     state.view.add_named(&state.grid, Some("grid"));
     load_css();
@@ -219,6 +243,7 @@ pub fn build_main_window(app: &gtk::Application, initial: Option<&str>) {
     status_bar.append(&state.status);
     status_bar.append(&state.grid_button);
     status_bar.append(&state.main_stream);
+    status_bar.append(&state.controls_button);
     status_bar.append(&state.connection);
 
     let sidebar = Sidebar::new({
@@ -537,6 +562,9 @@ impl State {
     /// Stop the current stream and start a new connection attempt.
     fn begin_connection(&self, current: Option<&str>) -> u64 {
         self.player.borrow_mut().take();
+        if let Some(ptz) = self.ptz.get() {
+            ptz.disconnect();
+        }
         // Never leave another camera's frozen frame on screen.
         self.picture.set_paintable(None::<&gdk::Paintable>);
         *self.current.borrow_mut() = current.map(String::from);
@@ -562,7 +590,12 @@ impl State {
             }
             let (id, name) = (Some(camera.id.as_str()), camera.name.as_str());
             match resolved {
-                Ok(r) => state.play(&r.uri, &r.description, Some(r.credentials), id, name),
+                Ok(r) => {
+                    if let Some(ptz) = state.ptz.get() {
+                        ptz.connect(&camera, r.credentials.clone());
+                    }
+                    state.play(&r.uri, &r.description, Some(r.credentials), id, name)
+                }
                 Err(ResolveError::NoPassword) => {
                     eprintln!("lookout: {name}: no password in the keyring");
                     state.set_problem(&camera.id, Some("no saved password"));
@@ -873,16 +906,25 @@ impl State {
         });
     }
 
+    /// Trust on first use: remember a camera's HTTPS certificate, so a
+    /// different one is refused later.
+    fn remember_fingerprint(&self, id: &str, fingerprint: String) {
+        let Some(camera) = self.camera(id) else { return };
+        if camera.tls_fingerprint.is_some() {
+            return; // Never replace a pinned certificate silently.
+        }
+        self.config.borrow_mut().upsert(SavedCamera { tls_fingerprint: Some(fingerprint), ..camera });
+        self.save_config();
+    }
+
     fn open_settings(self: &Rc<Self>, id: &str) {
         let Some(camera) = self.camera(id) else { return };
         let on_fingerprint = {
             let state = Rc::downgrade(self);
             move |id: &str, fingerprint: String| {
-                let Some(state) = state.upgrade() else { return };
-                let Some(camera) = state.camera(id) else { return };
-                // Trust on first use: remember the certificate for next time.
-                state.config.borrow_mut().upsert(SavedCamera { tls_fingerprint: Some(fingerprint), ..camera });
-                state.save_config();
+                if let Some(state) = state.upgrade() {
+                    state.remember_fingerprint(id, fingerprint);
+                }
             }
         };
         let on_applied = {

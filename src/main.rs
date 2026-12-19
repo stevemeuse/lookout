@@ -5,6 +5,7 @@ mod https;
 mod onvif;
 mod onvif_events;
 mod onvif_imaging;
+mod ptz;
 mod migrate;
 mod reolink;
 mod reolink_api;

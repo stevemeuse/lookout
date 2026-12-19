@@ -114,6 +114,7 @@ pub fn css() -> String {
     border-radius: 6px;
 }}
 .lookout-tile-name {{ margin: 6px; padding: 2px 8px; }}
+.lookout-ptz {{ padding: 10px 12px; }}
 .lookout-tile-status {{ padding: 10px 14px; color: {TEXT_COLOR}; }}
 
 /* Something detected: a tinted pill and a frame around the tile. */
