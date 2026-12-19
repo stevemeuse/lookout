@@ -72,6 +72,8 @@ struct State {
     ptz: OnceCell<PtzPanel>,
     /// Status-bar pill showing or hiding `ptz`.
     controls_button: gtk::ToggleButton,
+    /// Shows or hides the camera list, to give the video the whole window.
+    sidebar_button: gtk::ToggleButton,
     settings: RefCell<Settings>,
     sidebar: OnceCell<Sidebar>,
     config: RefCell<Config>,
@@ -217,6 +219,12 @@ pub fn build_main_window(app: &gtk::Application, initial: Option<&str>) {
             .tooltip_text("Pan, tilt, zoom and focus")
             .css_classes(["lookout-pill"])
             .build(),
+        sidebar_button: gtk::ToggleButton::builder()
+            .label("Cameras")
+            .tooltip_text("Show or hide the camera list (F9)")
+            .active(settings.show_sidebar)
+            .css_classes(["lookout-pill"])
+            .build(),
         settings: RefCell::new(settings),
     });
     let ptz = PtzPanel::new(&state.controls_button, {
@@ -241,6 +249,7 @@ pub fn build_main_window(app: &gtk::Application, initial: Option<&str>) {
 
     // Status bar: message, view pills, connection label.
     let status_bar = gtk::Box::builder().spacing(6).css_classes(["lookout-statusbar"]).build();
+    status_bar.append(&state.sidebar_button);
     status_bar.append(&state.status);
     status_bar.append(&state.grid_button);
     status_bar.append(&state.main_stream);
@@ -263,6 +272,21 @@ pub fn build_main_window(app: &gtk::Application, initial: Option<&str>) {
         .shrink_start_child(false)
         .position(state.settings.borrow().sidebar_width)
         .build();
+    // Hidden, the sidebar gives its width to the video; the paned keeps
+    // its position for when it comes back.
+    state
+        .sidebar_button
+        .bind_property("active", &sidebar.widget, "visible")
+        .sync_create()
+        .build();
+    state.sidebar_button.connect_toggled({
+        let state = Rc::downgrade(&state);
+        move |button| {
+            if let Some(state) = state.upgrade() {
+                state.update_settings(|s| s.show_sidebar = button.is_active());
+            }
+        }
+    });
     let _ = state.sidebar.set(sidebar);
     state.refresh_sidebar();
 
@@ -299,7 +323,9 @@ pub fn build_main_window(app: &gtk::Application, initial: Option<&str>) {
         move |window| {
             if let Some(state) = state.upgrade() {
                 let mut settings = state.settings.borrow_mut();
-                settings.sidebar_width = paned.position();
+                if state.sidebar_button.is_active() {
+                    settings.sidebar_width = paned.position();
+                }
                 settings.window_maximized = window.is_maximized();
                 if !window.is_maximized() {
                     let (w, h) = window.default_size();
@@ -1127,6 +1153,7 @@ fn menu_model() -> gio::Menu {
     layouts.append(Some("_Single camera"), Some("win.view-single"));
     view.append_section(None, &layouts);
     let stream = gio::Menu::new();
+    stream.append(Some("_Camera list"), Some("win.show-sidebar"));
     stream.append(Some("_Main stream in single view"), Some("win.main-stream"));
     view.append_section(None, &stream);
     let themes = gio::Menu::new();
@@ -1171,6 +1198,8 @@ fn add_actions(state: &Rc<State>, app: &gtk::Application) {
     // The pill in the status bar and the menu item show the same state.
     let main_stream = gio::PropertyAction::new("main-stream", &state.main_stream, "active");
     window.add_action(&main_stream);
+    let sidebar = gio::PropertyAction::new("show-sidebar", &state.sidebar_button, "active");
+    window.add_action(&sidebar);
 
     let theme = gio::SimpleAction::new_stateful(
         "theme",
@@ -1205,6 +1234,7 @@ fn add_actions(state: &Rc<State>, app: &gtk::Application) {
         ("win.reconnect", &["<Control><Shift>r"]),
         ("win.view-grid", &["<Control>1"]),
         ("win.view-single", &["<Control>2"]),
+        ("win.show-sidebar", &["F9"]),
     ] {
         app.set_accels_for_action(action, keys);
     }

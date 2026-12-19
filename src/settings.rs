@@ -20,6 +20,8 @@ pub struct Settings {
     pub window_maximized: bool,
     /// Sidebar width in pixels.
     pub sidebar_width: i32,
+    /// The camera list (sidebar) is shown.
+    pub show_sidebar: bool,
     /// "grid" | "single"
     pub view: String,
     /// The camera last shown in single view (its id).
@@ -38,6 +40,7 @@ impl Default for Settings {
             window_height: 820,
             window_maximized: false,
             sidebar_width: 272,
+            show_sidebar: true,
             view: "grid".into(),
             camera: None,
             main_stream: true,
