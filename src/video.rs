@@ -5,6 +5,10 @@
 //! a desktop GL context (see main.rs) frames stay on the GPU as GL textures
 //! all the way to the screen. glsinkbin is deliberately not used: its GL
 //! elements fail to find a context in this setup.
+//!
+//! All pipelines share one CUDA context (see `share_cuda_context`): with one
+//! context per pipeline, a 9-camera grid used about 180 MB of GPU memory per
+//! camera.
 
 use anyhow::{anyhow, Context, Result};
 use gst::prelude::*;
@@ -14,6 +18,36 @@ use crate::camera::Credentials;
 
 /// RTSP jitter buffer, in milliseconds. Low for live viewing on a LAN.
 const RTSP_LATENCY_MS: u32 = 100;
+
+/// GStreamer's context type for the nvcodec elements' CUDA context.
+const CUDA_CONTEXT_TYPE: &str = "gst.cuda.context";
+
+/// The first CUDA context any pipeline created, handed to all later ones.
+static CUDA_CONTEXT: std::sync::Mutex<Option<gst::Context>> = std::sync::Mutex::new(None);
+
+/// Runs on GStreamer's streaming threads: answer decoders that ask for a
+/// CUDA context with the shared one, and remember the first one created.
+/// Pipelines that start at the very same moment may still each create one.
+fn share_cuda_context(message: &gst::Message) {
+    let mut shared = CUDA_CONTEXT.lock().unwrap_or_else(|p| p.into_inner());
+    match message.view() {
+        gst::MessageView::NeedContext(need) if need.context_type() == CUDA_CONTEXT_TYPE => {
+            if let (Some(context), Some(element)) = (
+                shared.as_ref(),
+                message.src().and_then(|s| s.downcast_ref::<gst::Element>()),
+            ) {
+                element.set_context(context);
+            }
+        }
+        gst::MessageView::HaveContext(have) => {
+            let context = have.context();
+            if shared.is_none() && context.context_type() == CUDA_CONTEXT_TYPE {
+                *shared = Some(context);
+            }
+        }
+        _ => {}
+    }
+}
 
 /// Make decodebin pick the NVIDIA decoders before the software ones.
 ///
@@ -86,14 +120,24 @@ impl Player {
     }
 
     /// Start playing. `on_error` is called on the GTK main thread with a
-    /// message suitable for showing to the user.
+    /// message suitable for showing to the user, on an error or when the
+    /// stream ends.
     pub fn play(&mut self, on_error: impl Fn(String) + 'static) -> Result<()> {
         let bus = self.pipeline.bus().ok_or_else(|| anyhow!("pipeline has no bus"))?;
+        bus.set_sync_handler(|_, message| {
+            share_cuda_context(message);
+            gst::BusSyncReply::Pass
+        });
         let watch = bus.add_watch_local(move |_, msg| {
-            if let gst::MessageView::Error(err) = msg.view() {
-                let message = user_message(&err);
-                eprintln!("mp-cam: {message} ({:?})", err.debug());
-                on_error(message);
+            match msg.view() {
+                gst::MessageView::Error(err) => {
+                    let message = user_message(&err);
+                    eprintln!("mp-cam: {message} ({:?})", err.debug());
+                    on_error(message);
+                }
+                // A live camera stream should never end: treat it as a failure.
+                gst::MessageView::Eos(_) => on_error("the stream ended".into()),
+                _ => {}
             }
             glib::ControlFlow::Continue
         })?;

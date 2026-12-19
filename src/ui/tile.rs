@@ -1,0 +1,257 @@
+//! One camera in the grid: its substream, its name, and a status overlay.
+//! A tile reconnects by itself when its stream fails, with a growing delay,
+//! except when the camera refused the login (retrying cannot fix that).
+
+use std::cell::{Cell, RefCell};
+use std::rc::Rc;
+use std::time::Duration;
+
+use gtk::prelude::*;
+use gtk::{gdk, glib};
+
+use crate::camera::{SavedCamera, StreamKind};
+use crate::onvif::NotAuthorized;
+use crate::video::Player;
+
+use super::connect::{self, ResolveError, StreamCache};
+
+const FIRST_RETRY: Duration = Duration::from_secs(5);
+const MAX_RETRY: Duration = Duration::from_secs(60);
+
+/// Reports a camera's problem (None: it is playing) to the window.
+pub type ProblemCallback = Rc<dyn Fn(&str, Option<&str>)>;
+/// Called with the camera id when the tile is double-clicked.
+pub type OpenCallback = Rc<dyn Fn(&str)>;
+
+pub struct Tile {
+    pub widget: gtk::Overlay,
+    inner: Rc<Inner>,
+}
+
+struct Inner {
+    camera: SavedCamera,
+    picture: gtk::Picture,
+    status: gtk::Box,
+    spinner: gtk::Spinner,
+    status_label: gtk::Label,
+    player: RefCell<Option<Player>>,
+    /// Bumped on every start/stop, so callbacks from an older attempt are ignored.
+    generation: Cell<u64>,
+    retry: RefCell<Option<glib::SourceId>>,
+    /// Failures in a row, for the retry delay.
+    failures: Cell<u32>,
+    cache: StreamCache,
+    on_problem: ProblemCallback,
+}
+
+impl Tile {
+    pub fn new(camera: SavedCamera, cache: StreamCache, on_problem: ProblemCallback, on_open: OpenCallback) -> Self {
+        let picture = gtk::Picture::builder()
+            .content_fit(gtk::ContentFit::Contain)
+            .css_classes(["mp-tile"])
+            .build();
+        let name = gtk::Label::builder()
+            .label(&camera.name)
+            .halign(gtk::Align::Start)
+            .valign(gtk::Align::Start)
+            .ellipsize(gtk::pango::EllipsizeMode::End)
+            .css_classes(["mp-tile-name"])
+            .build();
+        let spinner = gtk::Spinner::new();
+        let status_label = gtk::Label::builder()
+            .wrap(true)
+            .justify(gtk::Justification::Center)
+            .max_width_chars(40)
+            .build();
+        let status = gtk::Box::builder()
+            .orientation(gtk::Orientation::Vertical)
+            .spacing(6)
+            .halign(gtk::Align::Center)
+            .valign(gtk::Align::Center)
+            .css_classes(["mp-tile-status"])
+            .build();
+        status.append(&spinner);
+        status.append(&status_label);
+
+        let widget = gtk::Overlay::builder()
+            .child(&picture)
+            .hexpand(true)
+            .vexpand(true)
+            .tooltip_text(format!("{} ({}). Double-click to open.", camera.name, camera.host))
+            .build();
+        widget.add_overlay(&status);
+        widget.add_overlay(&name);
+
+        let click = gtk::GestureClick::new();
+        let id = camera.id.clone();
+        click.connect_pressed(move |_, presses, _, _| {
+            if presses == 2 {
+                on_open(&id);
+            }
+        });
+        widget.add_controller(click);
+
+        let inner = Rc::new(Inner {
+            camera,
+            picture,
+            status,
+            spinner,
+            status_label,
+            player: RefCell::default(),
+            generation: Cell::new(0),
+            retry: RefCell::default(),
+            failures: Cell::new(0),
+            cache,
+            on_problem,
+        });
+        inner.set_status(false, "Not connected");
+        Self { widget, inner }
+    }
+
+    pub fn camera(&self) -> &SavedCamera {
+        &self.inner.camera
+    }
+
+    pub fn start(&self) {
+        self.inner.failures.set(0);
+        Inner::start(&self.inner);
+    }
+
+    pub fn stop(&self) {
+        self.inner.stop();
+        self.inner.set_status(false, "Not connected");
+    }
+}
+
+impl Drop for Tile {
+    fn drop(&mut self) {
+        self.inner.stop();
+    }
+}
+
+impl Inner {
+    fn set_status(&self, busy: bool, text: &str) {
+        self.spinner.set_visible(busy);
+        self.spinner.set_spinning(busy);
+        self.status_label.set_label(text);
+        self.status.set_visible(true);
+    }
+
+    /// Stop playing and cancel any pending retry.
+    fn stop(&self) {
+        self.generation.set(self.generation.get() + 1);
+        if let Some(source) = self.retry.borrow_mut().take() {
+            source.remove();
+        }
+        // Drop the pipeline outside any callback it may be running.
+        if let Some(player) = self.player.borrow_mut().take() {
+            glib::idle_add_local_once(move || drop(player));
+        }
+        self.picture.set_paintable(None::<&gdk::Paintable>);
+    }
+
+    fn start(self: &Rc<Self>) {
+        self.stop();
+        let generation = self.generation.get();
+        self.set_status(true, "Connecting…");
+
+        let inner = self.clone();
+        glib::spawn_future_local(async move {
+            let resolved = connect::resolve(&inner.camera, StreamKind::Sub, &inner.cache).await;
+            if inner.generation.get() != generation {
+                return;
+            }
+            match resolved {
+                Ok(resolved) => inner.play(resolved, generation),
+                Err(err) => inner.fail(err),
+            }
+        });
+    }
+
+    fn play(self: &Rc<Self>, resolved: connect::Resolved, generation: u64) {
+        let weak = Rc::downgrade(self);
+        let result = Player::new(&resolved.uri, Some(resolved.credentials)).and_then(|mut p| {
+            let weak = weak.clone();
+            p.play(move |message| {
+                if let Some(inner) = weak.upgrade().filter(|i| i.generation.get() == generation) {
+                    let err = if message == NotAuthorized.to_string() {
+                        ResolveError::NotAuthorized
+                    } else {
+                        ResolveError::Other(message)
+                    };
+                    inner.fail(err);
+                }
+            })?;
+            Ok(p)
+        });
+        let player = match result {
+            Ok(player) => player,
+            Err(err) => return self.fail(ResolveError::Other(format!("{err:#}"))),
+        };
+
+        // Hide the status once frames arrive.
+        player.paintable.connect_invalidate_contents(move |_| {
+            let Some(inner) = weak.upgrade().filter(|i| i.generation.get() == generation) else {
+                return;
+            };
+            if inner.status.is_visible() {
+                inner.status.set_visible(false);
+                inner.failures.set(0);
+                (inner.on_problem)(&inner.camera.id, None);
+            }
+        });
+        self.picture.set_paintable(Some(&player.paintable));
+        *self.player.borrow_mut() = Some(player);
+    }
+
+    fn fail(self: &Rc<Self>, err: ResolveError) {
+        self.stop();
+        let name = &self.camera.name;
+        match &err {
+            ResolveError::NotAuthorized => {
+                eprintln!("mp-cam: {name}: the camera refused the user name or password");
+                self.set_status(false, "Wrong user name or password");
+                (self.on_problem)(&self.camera.id, Some("wrong user name or password"));
+            }
+            ResolveError::NoPassword => {
+                eprintln!("mp-cam: {name}: no password in the keyring");
+                self.set_status(false, "No saved password");
+                (self.on_problem)(&self.camera.id, Some("no saved password"));
+            }
+            ResolveError::Other(message) => {
+                let failures = self.failures.get() + 1;
+                self.failures.set(failures);
+                let delay = retry_delay(failures);
+                eprintln!("mp-cam: {name}: {message}; retrying in {} s", delay.as_secs());
+                self.set_status(false, &format!("{message}\nRetrying in {} s", delay.as_secs()));
+                let weak = Rc::downgrade(self);
+                let source = glib::timeout_add_local_once(delay, move || {
+                    if let Some(inner) = weak.upgrade() {
+                        // This source is finished: forget it before restarting.
+                        inner.retry.borrow_mut().take();
+                        Inner::start(&inner);
+                    }
+                });
+                *self.retry.borrow_mut() = Some(source);
+            }
+        }
+    }
+}
+
+/// 5 s, 10 s, 20 s, 40 s, then 60 s.
+fn retry_delay(failures: u32) -> Duration {
+    let factor = 2u32.saturating_pow(failures.saturating_sub(1));
+    FIRST_RETRY.saturating_mul(factor).min(MAX_RETRY)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn retry_delay_grows_and_caps() {
+        let secs: Vec<u64> = (1..=7).map(|n| retry_delay(n).as_secs()).collect();
+        assert_eq!(secs, [5, 10, 20, 40, 60, 60, 60]);
+        assert_eq!(retry_delay(100).as_secs(), 60);
+    }
+}

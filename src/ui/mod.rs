@@ -1,11 +1,12 @@
-//! Main window: saved and discovered cameras on the left, the selected
-//! camera's stream on the right.
+//! Main window: saved and discovered cameras on the left; on the right
+//! either a grid of all cameras (substreams) or one camera (single view).
 
 mod camera_dialog;
+mod connect;
 mod sidebar;
+mod tile;
 
 use std::cell::{Cell, OnceCell, RefCell};
-use std::collections::HashMap;
 use std::rc::Rc;
 
 use anyhow::anyhow;
@@ -16,11 +17,35 @@ use crate::camera::{Credentials, SavedCamera, StreamKind};
 use crate::config::{self, Config};
 use crate::discovery::DiscoveredDevice;
 use crate::onvif::{self, CameraStreams, NotAuthorized};
-use crate::reolink;
 use crate::secrets;
 use crate::video::Player;
 use camera_dialog::{Fields, Handle, Options};
+use connect::{ResolveError, StreamCache};
 use sidebar::{Event, Sidebar};
+use tile::Tile;
+
+const CSS: &str = "
+.mp-tile { background-color: black; }
+.mp-grid { background-color: #111; }
+.mp-tile-name {
+    color: white;
+    background-color: rgba(0, 0, 0, 0.55);
+    padding: 2px 8px;
+    border-bottom-right-radius: 4px;
+}
+.mp-tile-status {
+    color: white;
+    background-color: rgba(0, 0, 0, 0.65);
+    padding: 10px 14px;
+    border-radius: 6px;
+}
+";
+
+#[derive(Clone, Copy, PartialEq)]
+enum Mode {
+    Grid,
+    Single,
+}
 
 const AUTH_PROBLEM: &str = "wrong user name or password";
 
@@ -28,8 +53,18 @@ const AUTH_PROBLEM: &str = "wrong user name or password";
 struct State {
     window: OnceCell<gtk::ApplicationWindow>,
     main_stream: gtk::CheckButton,
-    /// "video" (the picture) or "message" (progress and errors).
+    /// Active in grid mode.
+    grid_button: gtk::ToggleButton,
+    /// Set while the code (not the user) changes `grid_button`.
+    updating_grid_button: Cell<bool>,
+    mode: Cell<Mode>,
+    /// "grid", "video" (single view) or "message" (progress and errors).
     view: gtk::Stack,
+    grid: gtk::Grid,
+    tiles: RefCell<Vec<Tile>>,
+    tiles_running: Cell<bool>,
+    /// The camera last shown in single view.
+    last_single: RefCell<Option<String>>,
     picture: gtk::Picture,
     message: Message,
     status: gtk::Label,
@@ -40,8 +75,8 @@ struct State {
     /// The saved camera being shown.
     current: RefCell<Option<String>>,
     player: RefCell<Option<Player>>,
-    /// ONVIF answers per camera id, so switching main/sub does not ask again.
-    streams: RefCell<HashMap<String, CameraStreams>>,
+    /// ONVIF answers per camera id, shared with the tiles.
+    streams: StreamCache,
     /// Bumped on every connect, so late answers or frames from an earlier
     /// connection cannot change what is shown for a newer one.
     generation: Cell<u64>,
@@ -126,7 +161,23 @@ pub fn build_main_window(app: &gtk::Application, initial: Option<&str>) {
             .active(true)
             .tooltip_text("Full resolution. Off: the camera's low-resolution substream.")
             .build(),
+        grid_button: gtk::ToggleButton::builder()
+            .icon_name("view-grid-symbolic")
+            .tooltip_text("All cameras (Escape). Off: one camera.")
+            .build(),
+        updating_grid_button: Cell::new(false),
+        mode: Cell::new(Mode::Grid),
         view: gtk::Stack::builder().hexpand(true).vexpand(true).build(),
+        grid: gtk::Grid::builder()
+            .row_homogeneous(true)
+            .column_homogeneous(true)
+            .row_spacing(2)
+            .column_spacing(2)
+            .css_classes(["mp-grid"])
+            .build(),
+        tiles: RefCell::default(),
+        tiles_running: Cell::new(false),
+        last_single: RefCell::default(),
         picture: gtk::Picture::builder()
             .content_fit(gtk::ContentFit::Contain)
             .build(),
@@ -144,11 +195,13 @@ pub fn build_main_window(app: &gtk::Application, initial: Option<&str>) {
         discovered: RefCell::default(),
         current: RefCell::default(),
         player: RefCell::default(),
-        streams: RefCell::default(),
+        streams: StreamCache::default(),
         generation: Cell::new(0),
     });
     state.view.add_named(&state.picture, Some("video"));
     state.view.add_named(&state.message.widget, Some("message"));
+    state.view.add_named(&state.grid, Some("grid"));
+    load_css();
 
     let add = gtk::Button::builder()
         .icon_name("list-add-symbolic")
@@ -156,6 +209,7 @@ pub fn build_main_window(app: &gtk::Application, initial: Option<&str>) {
         .build();
     let header = gtk::HeaderBar::new();
     header.pack_start(&add);
+    header.pack_start(&state.grid_button);
     header.pack_end(&state.main_stream);
 
     let content = gtk::Box::new(gtk::Orientation::Vertical, 0);
@@ -203,6 +257,52 @@ pub fn build_main_window(app: &gtk::Application, initial: Option<&str>) {
             }
         }
     });
+    state.grid_button.connect_toggled({
+        let state = state.clone();
+        move |button| {
+            if state.updating_grid_button.get() {
+                return;
+            }
+            if button.is_active() {
+                state.show_grid();
+            } else {
+                let last = state.last_single.borrow().clone();
+                let id = last
+                    .filter(|id| state.camera(id).is_some())
+                    .or_else(|| state.config.borrow().cameras.first().map(|c| c.id.clone()));
+                match id {
+                    Some(id) => state.show_single(&id),
+                    None => state.set_grid_button(true),
+                }
+            }
+        }
+    });
+    // Escape, or double-clicking the single view, goes back to the grid.
+    let escape = gtk::ShortcutController::new();
+    escape.add_shortcut(gtk::Shortcut::new(
+        gtk::ShortcutTrigger::parse_string("Escape"),
+        Some(gtk::CallbackAction::new({
+            let state = Rc::downgrade(&state);
+            move |_, _| match state.upgrade() {
+                Some(state) if state.mode.get() == Mode::Single => {
+                    state.show_grid();
+                    glib::Propagation::Stop
+                }
+                _ => glib::Propagation::Proceed,
+            }
+        })),
+    ));
+    window.add_controller(escape);
+    let double_click = gtk::GestureClick::new();
+    double_click.connect_pressed({
+        let state = Rc::downgrade(&state);
+        move |_, presses, _, _| {
+            if let Some(state) = state.upgrade().filter(|_| presses == 2) {
+                state.show_grid();
+            }
+        }
+    });
+    state.picture.add_controller(double_click);
     state.message.edit_login.connect_clicked({
         let state = state.clone();
         move |_| {
@@ -214,17 +314,14 @@ pub fn build_main_window(app: &gtk::Application, initial: Option<&str>) {
     });
 
     window.present();
+    // Otherwise the first sidebar row takes focus and looks selected.
+    state.grid_button.grab_focus();
 
+    state.rebuild_grid(None);
     if let Some(problem) = config_problem {
         state.show(Look::Error, "Could not read the saved cameras", &problem);
-    } else if state.config.borrow().cameras.is_empty() {
-        state.show(
-            Look::Info,
-            "No cameras yet",
-            "Click a camera under \"On the network\" to add it, or use + to add one by address.",
-        );
     } else {
-        state.show(Look::Info, "Pick a camera on the left", "");
+        state.show_grid();
     }
 
     // `mp-cam <URI>` plays it without saving; `mp-cam <IP>` opens Add.
@@ -260,7 +357,7 @@ impl State {
 
     fn handle_event(self: &Rc<Self>, event: Event) {
         match event {
-            Event::Open(id) => self.open(&id),
+            Event::Open(id) => self.show_single(&id),
             Event::Add(device) => self.add_discovered(&device),
             Event::EditLogin(id) => self.edit_login(&id),
             Event::Remove(id) => self.confirm_remove(&id),
@@ -270,6 +367,7 @@ impl State {
                     // Some camera moved to a new IP: its cached URLs are stale.
                     self.streams.borrow_mut().clear();
                     self.save_config();
+                    self.rebuild_grid(None);
                 }
                 *self.discovered.borrow_mut() = devices;
                 self.refresh_sidebar();
@@ -339,83 +437,134 @@ impl State {
     fn open(self: &Rc<Self>, id: &str) {
         let Some(camera) = self.camera(id) else { return };
         let generation = self.begin_connection(Some(id));
+        *self.last_single.borrow_mut() = Some(id.to_string());
         self.show(Look::Busy, &format!("Connecting to {}…", camera.name), "");
 
         let state = self.clone();
+        let kind = self.stream_kind();
         glib::spawn_future_local(async move {
-            let id = camera.id.clone();
-            let password = gio::spawn_blocking(move || secrets::lookup(&id)).await;
+            let resolved = connect::resolve(&camera, kind, &state.streams).await;
             if state.generation.get() != generation {
                 return; // The user picked something else meanwhile.
             }
-            let password = match password {
-                Ok(Ok(Some(password))) => password,
-                Ok(Ok(None)) => {
-                    eprintln!("mp-cam: {}: no password in the keyring", camera.name);
+            let (id, name) = (Some(camera.id.as_str()), camera.name.as_str());
+            match resolved {
+                Ok(r) => state.play(&r.uri, &r.description, Some(r.credentials), id, name),
+                Err(ResolveError::NoPassword) => {
+                    eprintln!("mp-cam: {name}: no password in the keyring");
                     state.sidebar().set_problem(&camera.id, Some("no saved password"));
                     state.show(
                         Look::LoginError,
-                        &format!("No password saved for {}", camera.name),
+                        &format!("No password saved for {name}"),
                         "It may have been deleted from the keyring.",
                     );
-                    return;
                 }
-                Ok(Err(err)) => return state.show_error(Some(&camera.id), &camera.name, &format!("{err:#}")),
-                Err(_) => return state.show_error(Some(&camera.id), &camera.name, "the keyring lookup crashed"),
+                Err(ResolveError::NotAuthorized) => state.show_error(id, name, &NotAuthorized.to_string()),
+                Err(ResolveError::Other(message)) => state.show_error(id, name, &message),
+            }
+        });
+    }
+
+    // ---- Grid and single view ----
+
+    fn set_grid_button(&self, active: bool) {
+        self.updating_grid_button.set(true);
+        self.grid_button.set_active(active);
+        self.updating_grid_button.set(false);
+        // Main/sub only applies to the single view: tiles use substreams.
+        self.main_stream.set_sensitive(!active);
+    }
+
+    fn show_grid(self: &Rc<Self>) {
+        self.begin_connection(None); // Stops the single view's stream.
+        self.mode.set(Mode::Grid);
+        self.set_grid_button(true);
+        let count = self.tiles.borrow().len();
+        if count == 0 {
+            self.show(
+                Look::Info,
+                "No cameras yet",
+                "Click a camera under \"On the network\" to add it, or use + to add one by address.",
+            );
+            return;
+        }
+        self.view.set_visible_child_name("grid");
+        self.status.set_label(&format!(
+            "{count} camera{} · substreams · double-click a camera to open it",
+            if count == 1 { "" } else { "s" }
+        ));
+        if !self.tiles_running.replace(true) {
+            for tile in self.tiles.borrow().iter() {
+                tile.start();
+            }
+        }
+    }
+
+    fn show_single(self: &Rc<Self>, id: &str) {
+        // One full-resolution stream instead of all the substreams.
+        if self.tiles_running.replace(false) {
+            for tile in self.tiles.borrow().iter() {
+                tile.stop();
+            }
+        }
+        self.mode.set(Mode::Single);
+        self.set_grid_button(false);
+        self.open(id);
+    }
+
+    /// Lay the tiles out again after the camera list changed. Tiles whose
+    /// camera is unchanged keep playing; `restart` forces one to reconnect
+    /// (e.g. after its login was edited).
+    fn rebuild_grid(self: &Rc<Self>, restart: Option<&str>) {
+        let cameras = self.config.borrow().cameras.clone();
+        let mut old: Vec<Tile> = self.tiles.borrow_mut().drain(..).collect();
+        while let Some(child) = self.grid.first_child() {
+            self.grid.remove(&child);
+        }
+        let columns = grid_columns(cameras.len());
+        let mut tiles = Vec::with_capacity(cameras.len());
+        for (i, camera) in cameras.into_iter().enumerate() {
+            let reusable = old
+                .iter()
+                .position(|t| *t.camera() == camera && Some(camera.id.as_str()) != restart);
+            let tile = match reusable {
+                Some(index) => old.swap_remove(index),
+                None => {
+                    let tile = self.new_tile(camera);
+                    if self.tiles_running.get() {
+                        tile.start();
+                    }
+                    tile
+                }
             };
-            let credentials = Credentials { username: camera.username.clone(), password };
-            state.connect(camera, credentials, generation);
-        });
+            self.grid.attach(&tile.widget, (i % columns) as i32, (i / columns) as i32, 1, 1);
+            tiles.push(tile);
+        }
+        drop(old); // Removed or changed cameras: dropping a tile stops it.
+        *self.tiles.borrow_mut() = tiles;
+        if self.mode.get() == Mode::Grid {
+            self.show_grid();
+        }
     }
 
-    fn connect(self: &Rc<Self>, camera: SavedCamera, credentials: Credentials, generation: u64) {
-        if let Some(uri) = &camera.rtsp_url {
-            let description = format!("{} · {uri}", camera.name);
-            return self.play(uri, &description, Some(credentials), Some(&camera.id), &camera.name);
-        }
-        let cached = self.streams.borrow().get(&camera.id).cloned();
-        if let Some(streams) = cached {
-            return self.play_onvif_stream(&camera, &streams, credentials);
-        }
-
-        let state = self.clone();
-        let device_url = camera.onvif_url();
-        glib::spawn_future_local(async move {
-            let onvif_credentials = credentials.clone();
-            let result =
-                gio::spawn_blocking(move || onvif::get_streams(&device_url, &onvif_credentials)).await;
-            if state.generation.get() != generation {
-                return;
-            }
-            match result {
-                Ok(Ok(streams)) => {
-                    state.play_onvif_stream(&camera, &streams, credentials);
-                    state.streams.borrow_mut().insert(camera.id.clone(), streams);
+    fn new_tile(self: &Rc<Self>, camera: SavedCamera) -> Tile {
+        let on_problem = {
+            let state = Rc::downgrade(self);
+            Rc::new(move |id: &str, problem: Option<&str>| {
+                if let Some(state) = state.upgrade() {
+                    state.sidebar().set_problem(id, problem);
                 }
-                Ok(Err(err)) if err.downcast_ref::<NotAuthorized>().is_some() => {
-                    state.show_error(Some(&camera.id), &camera.name, &err.to_string());
-                }
-                Ok(Err(err)) => {
-                    // ONVIF may simply be turned off: try Reolink's fixed URL.
-                    eprintln!("mp-cam: {}: ONVIF failed, trying Reolink's RTSP URL: {err:#}", camera.name);
-                    let uri = reolink::rtsp_url(&camera.host, state.stream_kind());
-                    let description = format!("{uri} (ONVIF failed: {err:#})");
-                    state.play(&uri, &description, Some(credentials), Some(&camera.id), &camera.name);
-                }
-                Err(_) => state.show_error(Some(&camera.id), &camera.name, "the ONVIF request crashed"),
-            }
-        });
-    }
-
-    fn play_onvif_stream(self: &Rc<Self>, camera: &SavedCamera, streams: &CameraStreams, credentials: Credentials) {
-        let Some(profile) = streams.stream(self.stream_kind()) else {
-            return self.show_error(Some(&camera.id), &camera.name, "the camera has no video stream");
+            })
         };
-        let description = format!(
-            "{} · {} {} · {}x{} {}",
-            camera.name, streams.info.manufacturer, streams.info.model, profile.width, profile.height, profile.encoding
-        );
-        self.play(&profile.uri, &description, Some(credentials), Some(&camera.id), &camera.name);
+        let on_open = {
+            let state = Rc::downgrade(self);
+            Rc::new(move |id: &str| {
+                if let Some(state) = state.upgrade() {
+                    state.show_single(id);
+                }
+            })
+        };
+        Tile::new(camera, self.streams.clone(), on_problem, on_open)
     }
 
     /// Play a URI given on the command line, without saving it.
@@ -579,7 +728,8 @@ impl State {
             state.sidebar().set_problem(&camera.id, None);
             state.refresh_sidebar();
             handle.close();
-            state.open(&camera.id);
+            state.show_single(&camera.id);
+            state.rebuild_grid(Some(&camera.id));
         });
     }
 
@@ -614,12 +764,34 @@ impl State {
                 eprintln!("mp-cam: {err:#}");
             }
         });
-        if self.current.borrow().as_deref() == Some(id) {
-            self.begin_connection(None);
-            self.show(Look::Info, "Camera removed", "");
-        }
         self.refresh_sidebar();
+        if self.current.borrow().as_deref() == Some(id) {
+            // Its single view is gone: go back to the grid.
+            self.mode.set(Mode::Grid);
+        }
+        self.rebuild_grid(None);
     }
+}
+
+fn load_css() {
+    let provider = gtk::CssProvider::new();
+    provider.load_from_string(CSS);
+    if let Some(display) = gdk::Display::default() {
+        gtk::style_context_add_provider_for_display(
+            &display,
+            &provider,
+            gtk::STYLE_PROVIDER_PRIORITY_APPLICATION,
+        );
+    }
+}
+
+/// Columns for a near-square grid: 1→1, 2→2, 4→2, 5→3, 9→3, 10→4.
+fn grid_columns(count: usize) -> usize {
+    let mut columns = 1;
+    while columns * columns < count {
+        columns += 1;
+    }
+    columns
 }
 
 /// Runs off the main thread. Returns the camera's streams when ONVIF
@@ -693,6 +865,12 @@ mod tests {
             username: "admin".into(),
             password: "pw".into(),
         }
+    }
+
+    #[test]
+    fn grid_is_near_square() {
+        let columns: Vec<usize> = [0, 1, 2, 3, 4, 5, 9, 10, 16].iter().map(|&n| grid_columns(n)).collect();
+        assert_eq!(columns, [1, 1, 2, 2, 2, 3, 3, 4, 4]);
     }
 
     #[test]

@@ -195,8 +195,10 @@ impl Sidebar {
     /// Highlight the saved camera being shown.
     pub fn select(&self, camera_id: Option<&str>) {
         let index = camera_id.and_then(|id| self.inner.saved.borrow().iter().position(|c| c.id == id));
-        let row = index.and_then(|i| self.inner.saved_list.row_at_index(i as i32));
-        self.inner.saved_list.select_row(row.as_ref());
+        match index.and_then(|i| self.inner.saved_list.row_at_index(i as i32)) {
+            Some(row) => self.inner.saved_list.select_row(Some(&row)),
+            None => self.inner.saved_list.unselect_all(),
+        }
     }
 
     fn render(&self) {

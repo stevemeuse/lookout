@@ -49,3 +49,6 @@ Capabilities:
 - Saved cameras live in `~/.config/mp-cam/cameras.toml` (no passwords). Passwords are in the keyring under the schema `io.github.mpcam.Camera`, keyed by the `camera-id` attribute. Discovered cameras use their ONVIF endpoint (`urn:uuid:...`) as id, so they are followed across IP changes
 - To test the UI without touching the real config, set `XDG_CONFIG_HOME` to a scratch folder. `cargo test -- --ignored` runs the keyring test, which writes and deletes a test entry in the real keyring
 - libsecret is pinned to 0.8: 0.9 depends on glib 0.22, but gtk4 0.10 uses glib 0.21
+- libsecret must not be called from several threads at once (the first concurrent calls race to register its GTypes, and lookups then find nothing): `secrets.rs` serializes every call. Regression test: `cargo test parallel_first_calls -- --ignored`
+- All pipelines share the first CUDA context (bus sync handler in `video.rs`). With one context per pipeline, the 9-camera grid used 1.6 GB of GPU memory and 1.7 GB of RAM; shared: 290 MB and 550 MB, about 6% of one CPU core, NVDEC about 2.5%
+- Grid tiles play substreams and reconnect on their own (5 s, doubling up to 60 s), except after a login failure. Switching to single view stops all tiles
