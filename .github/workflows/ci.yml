@@ -1,4 +1,4 @@
-# Build, test and lint on every push and pull request.
+# Formatting, clippy and tests on every push and pull request.
 name: CI
 
 on:
@@ -30,8 +30,10 @@ jobs:
             libgstreamer-plugins-bad1.0-dev libsecret-1-dev libssl-dev xvfb
       - uses: dtolnay/rust-toolchain@stable
         with:
-          components: clippy
+          components: clippy, rustfmt
       - uses: Swatinem/rust-cache@v2
+      - name: Formatting
+        run: cargo fmt --check
       - name: Clippy
         run: cargo clippy --all-targets --locked -- -D warnings
       - name: Test
