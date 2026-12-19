@@ -21,6 +21,8 @@ use crate::reolink_api::Session;
 const SPEED: i64 = 32;
 /// After a move stops, the camera needs a moment before it reports where it is.
 const SETTLE: Duration = Duration::from_millis(500);
+/// Roughly how long the E1 Zoom takes to refocus.
+const REFOCUS: Duration = Duration::from_millis(2500);
 
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Abilities {
@@ -169,6 +171,15 @@ fn execute(session: &Session, command: Command) -> Result<Option<Position>> {
         }
         Command::SetAutofocus(on) => {
             session.set("SetAutoFocus", json!({"AutoFocus": {"channel": 0, "disable": i64::from(!on)}}))?;
+            if on {
+                // Turning autofocus on does not refocus by itself (it only
+                // happens when the zoom changes): ask for the zoom it is
+                // already at, which starts a refocus without moving.
+                if let Some(zoom) = position(session)?.zoom {
+                    session.set("StartZoomFocus", json!({"ZoomFocus": {"channel": 0, "op": "ZoomPos", "pos": zoom}}))?;
+                    std::thread::sleep(REFOCUS);
+                }
+            }
             Ok(Some(position(session)?))
         }
         Command::Stop => {
