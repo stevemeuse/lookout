@@ -6,6 +6,8 @@ mod camera_dialog;
 mod connect;
 mod settings_window;
 mod sidebar;
+mod style;
+mod theme;
 mod tile;
 
 use std::cell::{Cell, OnceCell, RefCell};
@@ -21,40 +23,15 @@ use crate::config::{self, Config};
 use crate::discovery::DiscoveredDevice;
 use crate::onvif::{self, CameraStreams, NotAuthorized};
 use crate::secrets;
+use crate::settings::Settings;
 use crate::video::Player;
 use camera_dialog::{Fields, Handle, Options};
 use connect::{ResolveError, StreamCache};
 use sidebar::{Event, Sidebar};
 use alerts::Alerts;
+use theme::ThemeManager;
 use tile::Tile;
 
-const CSS: &str = "
-.mp-tile { background-color: black; }
-.mp-grid { background-color: #111; }
-.mp-tile-name {
-    color: white;
-    background-color: rgba(0, 0, 0, 0.55);
-    padding: 2px 8px;
-    border-bottom-right-radius: 4px;
-}
-.mp-tile-activity {
-    color: white;
-    background-color: #c01c28;
-    font-weight: bold;
-    padding: 2px 10px;
-    border-bottom-left-radius: 4px;
-}
-.mp-tile-alert {
-    outline: 3px solid #e01b24;
-    outline-offset: -3px;
-}
-.mp-tile-status {
-    color: white;
-    background-color: rgba(0, 0, 0, 0.65);
-    padding: 10px 14px;
-    border-radius: 6px;
-}
-";
 
 #[derive(Clone, Copy, PartialEq)]
 enum Mode {
@@ -67,7 +44,8 @@ const AUTH_PROBLEM: &str = "wrong user name or password";
 /// Everything the window's callbacks share.
 struct State {
     window: OnceCell<gtk::ApplicationWindow>,
-    main_stream: gtk::CheckButton,
+    /// Single view plays the main stream (on) or the substream (off).
+    main_stream: gtk::ToggleButton,
     /// Active in grid mode.
     grid_button: gtk::ToggleButton,
     /// Set while the code (not the user) changes `grid_button`.
@@ -83,6 +61,12 @@ struct State {
     picture: gtk::Picture,
     message: Message,
     status: gtk::Label,
+    /// Right end of the status bar: green when every camera plays.
+    connection: gtk::Label,
+    /// Current problems by camera id, for the connection label.
+    problems: RefCell<HashMap<String, String>>,
+    theme: OnceCell<Rc<ThemeManager>>,
+    settings: RefCell<Settings>,
     sidebar: OnceCell<Sidebar>,
     config: RefCell<Config>,
     /// Latest network scan.
@@ -117,23 +101,23 @@ impl Message {
         let icon = gtk::Image::builder()
             .icon_name("dialog-error-symbolic")
             .pixel_size(48)
-            .css_classes(["error"])
+            .css_classes(["lookout-message-icon"])
             .build();
         let title = gtk::Label::builder()
             .wrap(true)
             .justify(gtk::Justification::Center)
-            .css_classes(["title-2"])
+            .css_classes(["lookout-message-title"])
             .build();
         let detail = gtk::Label::builder()
             .wrap(true)
             .justify(gtk::Justification::Center)
             .max_width_chars(70)
-            .css_classes(["dim-label"])
+            .css_classes(["lookout-dim"])
             .build();
         let edit_login = gtk::Button::builder()
             .label("Edit login…")
             .halign(gtk::Align::Center)
-            .css_classes(["suggested-action"])
+            .css_classes(["lookout-pill"])
             .build();
         let widget = gtk::Box::builder()
             .orientation(gtk::Orientation::Vertical)
@@ -174,24 +158,26 @@ pub fn build_main_window(app: &gtk::Application, initial: Option<&str>) {
 
     let state = Rc::new(State {
         window: OnceCell::new(),
-        main_stream: gtk::CheckButton::builder()
+        main_stream: gtk::ToggleButton::builder()
             .label("Main stream")
             .active(true)
-            .tooltip_text("Full resolution. Off: the camera's low-resolution substream.")
+            .tooltip_text("Single view in full resolution. Off: the camera's low-resolution substream.")
+            .css_classes(["lookout-pill"])
             .build(),
         grid_button: gtk::ToggleButton::builder()
-            .icon_name("view-grid-symbolic")
-            .tooltip_text("All cameras (Escape). Off: one camera.")
+            .label("Grid")
+            .tooltip_text("All cameras (Ctrl+1, Escape). Off: one camera (Ctrl+2).")
+            .css_classes(["lookout-pill"])
             .build(),
         updating_grid_button: Cell::new(false),
         mode: Cell::new(Mode::Grid),
-        view: gtk::Stack::builder().hexpand(true).vexpand(true).build(),
+        view: gtk::Stack::builder().hexpand(true).vexpand(true).css_classes(["lookout-view"]).build(),
         grid: gtk::Grid::builder()
             .row_homogeneous(true)
             .column_homogeneous(true)
             .row_spacing(2)
             .column_spacing(2)
-            .css_classes(["mp-grid"])
+            .css_classes(["lookout-grid"])
             .build(),
         tiles: RefCell::default(),
         tiles_running: Cell::new(false),
@@ -202,11 +188,8 @@ pub fn build_main_window(app: &gtk::Application, initial: Option<&str>) {
         message: Message::new(),
         status: gtk::Label::builder()
             .xalign(0.0)
+            .hexpand(true)
             .ellipsize(gtk::pango::EllipsizeMode::End)
-            .margin_start(8)
-            .margin_end(8)
-            .margin_top(4)
-            .margin_bottom(4)
             .build(),
         sidebar: OnceCell::new(),
         config: RefCell::new(config),
@@ -217,24 +200,26 @@ pub fn build_main_window(app: &gtk::Application, initial: Option<&str>) {
         generation: Cell::new(0),
         alerts: OnceCell::new(),
         activity: RefCell::default(),
+        connection: gtk::Label::builder().margin_start(12).build(),
+        problems: RefCell::default(),
+        theme: OnceCell::new(),
+        settings: RefCell::new(Settings::load()),
     });
     state.view.add_named(&state.picture, Some("video"));
     state.view.add_named(&state.message.widget, Some("message"));
     state.view.add_named(&state.grid, Some("grid"));
     load_css();
 
-    let add = gtk::Button::builder()
-        .icon_name("list-add-symbolic")
-        .tooltip_text("Add a camera by address")
-        .build();
-    let header = gtk::HeaderBar::new();
-    header.pack_start(&add);
-    header.pack_start(&state.grid_button);
-    header.pack_end(&state.main_stream);
+    let theme = ThemeManager::new();
+    theme.set_mode(&state.settings.borrow().theme);
+    let _ = state.theme.set(theme);
 
-    let content = gtk::Box::new(gtk::Orientation::Vertical, 0);
-    content.append(&state.view);
-    content.append(&state.status);
+    // Status bar: message, view pills, connection label.
+    let status_bar = gtk::Box::builder().spacing(6).css_classes(["lookout-statusbar"]).build();
+    status_bar.append(&state.status);
+    status_bar.append(&state.grid_button);
+    status_bar.append(&state.main_stream);
+    status_bar.append(&state.connection);
 
     let sidebar = Sidebar::new({
         let state = Rc::downgrade(&state);
@@ -247,22 +232,58 @@ pub fn build_main_window(app: &gtk::Application, initial: Option<&str>) {
     let paned = gtk::Paned::builder()
         .orientation(gtk::Orientation::Horizontal)
         .start_child(&sidebar.widget)
-        .end_child(&content)
+        .end_child(&state.view)
         .resize_start_child(false)
         .shrink_start_child(false)
         .build();
     let _ = state.sidebar.set(sidebar);
     state.refresh_sidebar();
 
+    // The canvas (always dark) is everything below the menu bar.
+    let canvas = gtk::Box::builder()
+        .orientation(gtk::Orientation::Vertical)
+        .css_classes(["lookout-canvas"])
+        .build();
+    paned.set_vexpand(true);
+    canvas.append(&paned);
+    canvas.append(&status_bar);
+    let menu_bar = gtk::PopoverMenuBar::from_model(Some(&menu_model()));
+    let content = gtk::Box::new(gtk::Orientation::Vertical, 0);
+    content.append(&menu_bar);
+    content.append(&canvas);
+
+    let (width, height, maximized) = {
+        let s = state.settings.borrow();
+        (s.window_width, s.window_height, s.window_maximized)
+    };
     let window = gtk::ApplicationWindow::builder()
         .application(app)
-        .title("Lookout")
-        .default_width(1400)
-        .default_height(820)
-        .titlebar(&header)
-        .child(&paned)
+        .title(APP_NAME)
+        .default_width(width)
+        .default_height(height)
+        .maximized(maximized)
+        .child(&content)
         .build();
     let _ = state.window.set(window.clone());
+    add_actions(&state, app);
+    window.connect_close_request({
+        let state = Rc::downgrade(&state);
+        move |window| {
+            if let Some(state) = state.upgrade() {
+                let mut settings = state.settings.borrow_mut();
+                settings.window_maximized = window.is_maximized();
+                if !window.is_maximized() {
+                    let (w, h) = window.default_size();
+                    settings.window_width = w;
+                    settings.window_height = h;
+                }
+                if let Err(err) = settings.save() {
+                    eprintln!("lookout: {err:#}");
+                }
+            }
+            glib::Propagation::Proceed
+        }
+    });
 
     let on_activity: alerts::ActivityCallback = {
         let state = Rc::downgrade(&state);
@@ -289,10 +310,6 @@ pub fn build_main_window(app: &gtk::Application, initial: Option<&str>) {
     });
     app.add_action(&open_camera);
 
-    add.connect_clicked({
-        let state = state.clone();
-        move |_| state.add_manual(None)
-    });
     state.main_stream.connect_toggled({
         let state = state.clone();
         move |_| {
@@ -392,6 +409,48 @@ impl State {
         self.sidebar().select(self.current.borrow().as_deref());
     }
 
+    /// Show (or clear) a camera's problem in the sidebar and the status bar.
+    fn set_problem(&self, id: &str, problem: Option<&str>) {
+        self.sidebar().set_problem(id, problem);
+        match problem {
+            Some(p) => self.problems.borrow_mut().insert(id.to_string(), p.to_string()),
+            None => self.problems.borrow_mut().remove(id),
+        };
+        self.update_connection();
+    }
+
+    /// "9 cameras OK" in green, or "2 of 9 cameras have problems" in red
+    /// with the details in the tooltip.
+    fn update_connection(&self) {
+        let config = self.config.borrow();
+        let problems = self.problems.borrow();
+        let failing: Vec<String> = config
+            .cameras
+            .iter()
+            .filter_map(|c| problems.get(&c.id).map(|p| format!("{}: {p}", c.name)))
+            .collect();
+        let total = config.cameras.len();
+        let label = &self.connection;
+        label.remove_css_class("lookout-good");
+        label.remove_css_class("lookout-bad");
+        if total == 0 {
+            label.set_label("");
+        } else if failing.is_empty() {
+            label.set_label(&format!("● {total} camera{} OK", if total == 1 { "" } else { "s" }));
+            label.add_css_class("lookout-good");
+            label.set_tooltip_text(None);
+        } else {
+            label.set_label(&format!(
+                "● {} of {total} camera{} {}",
+                failing.len(),
+                if total == 1 { "" } else { "s" },
+                if failing.len() == 1 { "has a problem" } else { "have problems" }
+            ));
+            label.add_css_class("lookout-bad");
+            label.set_tooltip_text(Some(&failing.join("\n")));
+        }
+    }
+
     fn camera(&self, id: &str) -> Option<SavedCamera> {
         self.config.borrow().get(id).cloned()
     }
@@ -465,7 +524,7 @@ impl State {
                 "The saved user name or password is wrong for this camera.",
             );
             if let Some(id) = id {
-                self.sidebar().set_problem(id, Some(AUTH_PROBLEM));
+                self.set_problem(id, Some(AUTH_PROBLEM));
             }
         } else {
             self.show(Look::Error, &format!("Could not play {name}"), error);
@@ -491,6 +550,7 @@ impl State {
         let Some(camera) = self.camera(id) else { return };
         let generation = self.begin_connection(Some(id));
         *self.last_single.borrow_mut() = Some(id.to_string());
+        self.window().set_title(Some(&format!("{APP_NAME} — {}", camera.name)));
         self.show(Look::Busy, &format!("Connecting to {}…", camera.name), "");
 
         let state = self.clone();
@@ -505,7 +565,7 @@ impl State {
                 Ok(r) => state.play(&r.uri, &r.description, Some(r.credentials), id, name),
                 Err(ResolveError::NoPassword) => {
                     eprintln!("lookout: {name}: no password in the keyring");
-                    state.sidebar().set_problem(&camera.id, Some("no saved password"));
+                    state.set_problem(&camera.id, Some("no saved password"));
                     state.show(
                         Look::LoginError,
                         &format!("No password saved for {name}"),
@@ -530,6 +590,7 @@ impl State {
 
     fn show_grid(self: &Rc<Self>) {
         self.begin_connection(None); // Stops the single view's stream.
+        self.window().set_title(Some(APP_NAME));
         self.mode.set(Mode::Grid);
         self.set_grid_button(true);
         let count = self.tiles.borrow().len();
@@ -609,7 +670,7 @@ impl State {
             let state = Rc::downgrade(self);
             Rc::new(move |id: &str, problem: Option<&str>| {
                 if let Some(state) = state.upgrade() {
-                    state.sidebar().set_problem(id, problem);
+                    state.set_problem(id, problem);
                 }
             })
         };
@@ -676,7 +737,7 @@ impl State {
                 state.view.set_visible_child_name("video");
                 state.status.set_label(&format!("Playing {description}"));
                 if let Some(id) = &id {
-                    state.sidebar().set_problem(id, None);
+                    state.set_problem(id, None);
                 }
             }
         });
@@ -804,7 +865,7 @@ impl State {
                 Some(streams) => state.streams.borrow_mut().insert(camera.id.clone(), streams),
                 None => state.streams.borrow_mut().remove(&camera.id),
             };
-            state.sidebar().set_problem(&camera.id, None);
+            state.set_problem(&camera.id, None);
             state.refresh_sidebar();
             handle.close();
             state.show_single(&camera.id);
@@ -836,6 +897,38 @@ impl State {
             }
         };
         settings_window::show(self.window(), camera, on_fingerprint, on_applied);
+    }
+
+    /// Main ▸ Reconnect: ask the cameras again for their streams and
+    /// reconnect everything shown.
+    fn reconnect_all(self: &Rc<Self>) {
+        self.streams.borrow_mut().clear();
+        if self.mode.get() == Mode::Single {
+            let current = self.current.borrow().clone();
+            if let Some(id) = current {
+                self.open(&id);
+            }
+        } else if self.tiles_running.get() {
+            for tile in self.tiles.borrow().iter() {
+                tile.start();
+            }
+        }
+    }
+
+    fn show_about(&self) {
+        gtk::AboutDialog::builder()
+            .transient_for(self.window())
+            .modal(true)
+            .program_name(APP_NAME)
+            .version(env!("CARGO_PKG_VERSION"))
+            .comments(
+                "Live view, motion alerts and settings for IP cameras on Linux: \
+                 Reolink cameras and doorbells, and other ONVIF cameras.",
+            )
+            .logo_icon_name("camera-web")
+            .license_type(gtk::License::MitX11)
+            .build()
+            .present();
     }
 
     /// Reconnect a camera wherever it is shown.
@@ -874,7 +967,7 @@ impl State {
             return;
         }
         self.streams.borrow_mut().remove(id);
-        self.sidebar().set_problem(id, None);
+        self.set_problem(id, None);
         let id_owned = id.to_string();
         glib::spawn_future_local(async move {
             if let Ok(Err(err)) = gio::spawn_blocking(move || secrets::clear(&id_owned)).await {
@@ -890,9 +983,112 @@ impl State {
     }
 }
 
+const APP_NAME: &str = "Lookout";
+
+/// Main / View / Help.
+fn menu_model() -> gio::Menu {
+    let main = gio::Menu::new();
+    let cameras = gio::Menu::new();
+    cameras.append(Some("_Add camera…"), Some("win.add-camera"));
+    cameras.append(Some("_Scan network"), Some("win.scan"));
+    cameras.append(Some("_Reconnect"), Some("win.reconnect"));
+    main.append_section(None, &cameras);
+    let quit = gio::Menu::new();
+    quit.append(Some("_Quit"), Some("app.quit"));
+    main.append_section(None, &quit);
+
+    let view = gio::Menu::new();
+    let layouts = gio::Menu::new();
+    layouts.append(Some("_Grid"), Some("win.view-grid"));
+    layouts.append(Some("_Single camera"), Some("win.view-single"));
+    view.append_section(None, &layouts);
+    let stream = gio::Menu::new();
+    stream.append(Some("_Main stream in single view"), Some("win.main-stream"));
+    view.append_section(None, &stream);
+    let themes = gio::Menu::new();
+    for (mode, label) in theme::THEMES {
+        let item = gio::MenuItem::new(Some(label), None);
+        item.set_action_and_target_value(Some("win.theme"), Some(&mode.to_variant()));
+        themes.append_item(&item);
+    }
+    let theme_section = gio::Menu::new();
+    theme_section.append_submenu(Some("T_heme"), &themes);
+    view.append_section(None, &theme_section);
+
+    let help = gio::Menu::new();
+    help.append(Some("_About Lookout"), Some("win.about"));
+
+    let bar = gio::Menu::new();
+    bar.append_submenu(Some("_Main"), &main);
+    bar.append_submenu(Some("_View"), &view);
+    bar.append_submenu(Some("_Help"), &help);
+    bar
+}
+
+fn add_actions(state: &Rc<State>, app: &gtk::Application) {
+    let window = state.window();
+    let simple = |name: &str, run: fn(&Rc<State>)| {
+        let action = gio::SimpleAction::new(name, None);
+        let state = Rc::downgrade(state);
+        action.connect_activate(move |_, _| {
+            if let Some(state) = state.upgrade() {
+                run(&state);
+            }
+        });
+        window.add_action(&action);
+    };
+    simple("add-camera", |s| s.add_manual(None));
+    simple("scan", |s| s.sidebar().scan());
+    simple("reconnect", |s| s.reconnect_all());
+    simple("view-grid", |s| s.show_grid());
+    simple("view-single", |s| s.grid_button.set_active(false));
+    simple("about", |s| s.show_about());
+
+    // The pill in the status bar and the menu item show the same state.
+    let main_stream = gio::PropertyAction::new("main-stream", &state.main_stream, "active");
+    window.add_action(&main_stream);
+
+    let theme = gio::SimpleAction::new_stateful(
+        "theme",
+        Some(glib::VariantTy::STRING),
+        &state.settings.borrow().theme.to_variant(),
+    );
+    theme.connect_activate({
+        let state = Rc::downgrade(state);
+        move |action, value| {
+            let (Some(state), Some(mode)) = (state.upgrade(), value.and_then(|v| v.get::<String>())) else { return };
+            action.set_state(&mode.to_variant());
+            state.theme.get().expect("theme is set at startup").set_mode(&mode);
+            let mut settings = state.settings.borrow_mut();
+            settings.theme = mode;
+            if let Err(err) = settings.save() {
+                eprintln!("lookout: {err:#}");
+            }
+        }
+    });
+    window.add_action(&theme);
+
+    let quit = gio::SimpleAction::new("quit", None);
+    quit.connect_activate({
+        let window = window.clone();
+        move |_, _| window.close()
+    });
+    app.add_action(&quit);
+
+    for (action, keys) in [
+        ("app.quit", &["<Control>q"][..]),
+        ("win.add-camera", &["<Control>n"]),
+        ("win.reconnect", &["<Control><Shift>r"]),
+        ("win.view-grid", &["<Control>1"]),
+        ("win.view-single", &["<Control>2"]),
+    ] {
+        app.set_accels_for_action(action, keys);
+    }
+}
+
 fn load_css() {
     let provider = gtk::CssProvider::new();
-    provider.load_from_string(CSS);
+    provider.load_from_string(&style::css());
     if let Some(display) = gdk::Display::default() {
         gtk::style_context_add_provider_for_display(
             &display,

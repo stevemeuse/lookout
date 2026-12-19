@@ -50,14 +50,14 @@ impl Tile {
     pub fn new(camera: SavedCamera, cache: StreamCache, on_problem: ProblemCallback, on_open: OpenCallback) -> Self {
         let picture = gtk::Picture::builder()
             .content_fit(gtk::ContentFit::Contain)
-            .css_classes(["mp-tile"])
+            .css_classes(["lookout-tile"])
             .build();
         let name = gtk::Label::builder()
-            .label(&camera.name)
+            .label(camera.name.to_uppercase())
             .halign(gtk::Align::Start)
             .valign(gtk::Align::Start)
             .ellipsize(gtk::pango::EllipsizeMode::End)
-            .css_classes(["mp-tile-name"])
+            .css_classes(["lookout-tile-name", "lookout-panel", "lookout-label"])
             .build();
         let spinner = gtk::Spinner::new();
         let status_label = gtk::Label::builder()
@@ -70,7 +70,7 @@ impl Tile {
             .spacing(6)
             .halign(gtk::Align::Center)
             .valign(gtk::Align::Center)
-            .css_classes(["mp-tile-status"])
+            .css_classes(["lookout-tile-status", "lookout-panel"])
             .build();
         status.append(&spinner);
         status.append(&status_label);
@@ -85,7 +85,7 @@ impl Tile {
             .halign(gtk::Align::End)
             .valign(gtk::Align::Start)
             .visible(false)
-            .css_classes(["mp-tile-activity"])
+            .css_classes(["lookout-tile-activity"])
             .build();
         widget.add_overlay(&activity);
         widget.add_overlay(&status);
@@ -133,9 +133,9 @@ impl Tile {
         label.set_label(text.unwrap_or_default());
         label.set_visible(text.is_some());
         if text.is_some() {
-            self.widget.add_css_class("mp-tile-alert");
+            self.widget.add_css_class("lookout-tile-alert");
         } else {
-            self.widget.remove_css_class("mp-tile-alert");
+            self.widget.remove_css_class("lookout-tile-alert");
         }
     }
 

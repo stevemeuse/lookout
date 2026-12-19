@@ -16,8 +16,24 @@ pub struct Config {
     pub cameras: Vec<SavedCamera>,
 }
 
+/// Lookout's config folder: `~/.config/lookout/`.
+pub fn dir() -> PathBuf {
+    gtk::glib::user_config_dir().join("lookout")
+}
+
+/// Write to a temporary file and rename it over the old one, so a crash
+/// mid-write cannot leave a truncated file.
+pub fn write_atomically(path: &Path, text: &str) -> Result<()> {
+    let dir = path.parent().context("config path has no folder")?;
+    std::fs::create_dir_all(dir).with_context(|| format!("could not create {}", dir.display()))?;
+    let tmp = path.with_extension("toml.tmp");
+    std::fs::write(&tmp, text).with_context(|| format!("could not write {}", tmp.display()))?;
+    std::fs::rename(&tmp, path).with_context(|| format!("could not replace {}", path.display()))?;
+    Ok(())
+}
+
 pub fn path() -> PathBuf {
-    gtk::glib::user_config_dir().join("lookout").join("cameras.toml")
+    dir().join("cameras.toml")
 }
 
 impl Config {
@@ -40,17 +56,8 @@ impl Config {
         }
     }
 
-    /// Write to a temporary file and rename it over the old one, so a crash
-    /// mid-write cannot leave a truncated list.
     fn save_to(&self, path: &Path) -> Result<()> {
-        let dir = path.parent().context("config path has no folder")?;
-        std::fs::create_dir_all(dir)
-            .with_context(|| format!("could not create {}", dir.display()))?;
-        let text = toml::to_string_pretty(self)?;
-        let tmp = path.with_extension("toml.tmp");
-        std::fs::write(&tmp, text).with_context(|| format!("could not write {}", tmp.display()))?;
-        std::fs::rename(&tmp, path).with_context(|| format!("could not replace {}", path.display()))?;
-        Ok(())
+        write_atomically(path, &toml::to_string_pretty(self)?)
     }
 
     pub fn get(&self, id: &str) -> Option<&SavedCamera> {

@@ -28,6 +28,7 @@ pub enum Event {
 pub struct Sidebar {
     pub widget: gtk::Box,
     inner: Rc<Inner>,
+    scan: gtk::Button,
 }
 
 struct Inner {
@@ -57,12 +58,13 @@ impl Sidebar {
         let scan = gtk::Button::builder()
             .icon_name("view-refresh-symbolic")
             .tooltip_text("Scan the network again")
-            .css_classes(["flat"])
+            .css_classes(["lookout-pill"])
+            .valign(gtk::Align::Center)
             .build();
         let note = gtk::Label::builder()
             .wrap(true)
             .xalign(0.0)
-            .css_classes(["dim-label", "caption"])
+            .css_classes(["lookout-dim", "caption"])
             .build();
 
         let found_header = gtk::Box::new(gtk::Orientation::Horizontal, 6);
@@ -91,6 +93,7 @@ impl Sidebar {
             .margin_top(6)
             .margin_bottom(6)
             .width_request(260)
+            .css_classes(["lookout-sidebar"])
             .build();
         widget.append(&scroller);
 
@@ -164,7 +167,14 @@ impl Sidebar {
         });
         start_scan();
 
-        Self { widget, inner }
+        Self { widget, inner, scan }
+    }
+
+    /// Scan the network again (as the refresh button does).
+    pub fn scan(&self) {
+        if self.scan.is_sensitive() {
+            self.scan.emit_clicked();
+        }
     }
 
     /// Show `saved`, and the `discovered` cameras that are not among them.
@@ -273,7 +283,7 @@ impl Sidebar {
         let menu_button = gtk::MenuButton::builder()
             .icon_name("view-more-symbolic")
             .tooltip_text("Camera options")
-            .css_classes(["flat"])
+            .css_classes(["lookout-pill"])
             .valign(gtk::Align::Center)
             .popover(&popover)
             .build();
@@ -296,7 +306,7 @@ fn found_row(device: &DiscoveredDevice) -> gtk::ListBoxRow {
     content.append(
         &gtk::Image::builder()
             .icon_name("list-add-symbolic")
-            .css_classes(["dim-label"])
+            .css_classes(["lookout-dim"])
             .build(),
     );
     gtk::ListBoxRow::builder()
@@ -311,13 +321,13 @@ fn labels(name: &str, detail: &str, problem: bool) -> gtk::Box {
         .label(name)
         .xalign(0.0)
         .ellipsize(gtk::pango::EllipsizeMode::End)
-        .css_classes(["heading"])
+        .css_classes(["lookout-name"])
         .build();
     let detail = gtk::Label::builder()
         .label(detail)
         .xalign(0.0)
         .wrap(true)
-        .css_classes(if problem { ["error", "caption"] } else { ["dim-label", "caption"] })
+        .css_classes(if problem { ["lookout-bad", "caption"] } else { ["lookout-dim", "caption"] })
         .build();
     let content = gtk::Box::builder()
         .orientation(gtk::Orientation::Vertical)
@@ -334,12 +344,12 @@ fn labels(name: &str, detail: &str, problem: bool) -> gtk::Box {
 
 fn heading(text: &str) -> gtk::Label {
     gtk::Label::builder()
-        .label(text)
+        .label(text.to_uppercase())
         .xalign(0.0)
         .hexpand(true)
         .margin_top(6)
         .margin_start(4)
-        .css_classes(["heading", "dim-label"])
+        .css_classes(["lookout-label"])
         .build()
 }
 
@@ -352,6 +362,6 @@ fn placeholder(text: &str) -> gtk::Label {
         .margin_end(8)
         .margin_top(6)
         .margin_bottom(6)
-        .css_classes(["dim-label", "caption"])
+        .css_classes(["lookout-dim", "caption"])
         .build()
 }

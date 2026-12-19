@@ -8,10 +8,28 @@ mod migrate;
 mod reolink;
 mod reolink_api;
 mod secrets;
+mod settings;
 mod ui;
 mod video;
 
 use gtk::prelude::*;
+
+const HELP: &str = "\
+Lookout: live view, motion alerts and settings for IP cameras.
+
+usage: lookout [camera IP | stream URI]
+       lookout --discover                 list the ONVIF cameras on the network
+       lookout --probe <IP|URL> [user]    what a camera reports over ONVIF
+                                          (password in LOOKOUT_PASSWORD)
+       lookout --reolink <camera> <GetCommand> [JSON] [--range]
+                                          read a setting with Reolink's web API
+       lookout --events <camera> [seconds]
+                                          list a camera's events as they arrive
+       lookout --version | --help
+
+<camera> is a saved camera's IP address, name or id.
+LOOKOUT_HWDEC=0 turns off hardware video decoding.
+";
 
 const APP_ID: &str = "io.github.lookout.Lookout";
 
@@ -23,6 +41,14 @@ fn main() -> anyhow::Result<()> {
 
     // Command-line tools: print results and exit.
     match std::env::args().nth(1).as_deref() {
+        Some("--version") => {
+            println!("lookout {}", env!("CARGO_PKG_VERSION"));
+            return Ok(());
+        }
+        Some("--help" | "-h") => {
+            print!("{HELP}");
+            return Ok(());
+        }
         // List ONVIF cameras on the network.
         Some("--discover") => return print_discovered(),
         // `--probe <IP or device service URL> [user]`, password in LOOKOUT_PASSWORD:
