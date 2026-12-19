@@ -1,0 +1,135 @@
+//! GStreamer playback: RTSP in, NVDEC decode, GTK paintable out.
+//!
+//! Pipeline: uridecodebin3 (rtspsrc, depay, decoder) -> videoconvert -> gtk4paintablesink.
+//! gtk4paintablesink shares GTK's GL context with nvh264dec/nvh265dec, so with
+//! a desktop GL context (see main.rs) frames stay on the GPU as GL textures
+//! all the way to the screen. glsinkbin is deliberately not used: its GL
+//! elements fail to find a context in this setup.
+
+use anyhow::{anyhow, Context, Result};
+use gst::prelude::*;
+use gtk::{gdk, glib};
+
+use crate::camera::Credentials;
+
+/// RTSP jitter buffer, in milliseconds. Low for live viewing on a LAN.
+const RTSP_LATENCY_MS: u32 = 100;
+
+/// Make decodebin pick the NVIDIA decoders before the software ones.
+///
+/// Set `MP_CAM_HWDEC=0` to force software decoding (useful for debugging).
+pub fn prefer_hardware_decoders() {
+    if std::env::var("MP_CAM_HWDEC").as_deref() == Ok("0") {
+        return;
+    }
+    let registry = gst::Registry::get();
+    for name in ["nvh264dec", "nvh265dec"] {
+        if let Some(feature) = registry.lookup_feature(name) {
+            feature.set_rank(gst::Rank::PRIMARY + 1);
+        }
+    }
+}
+
+/// A playing stream and the paintable a `gtk::Picture` can show.
+pub struct Player {
+    pipeline: gst::Pipeline,
+    pub paintable: gdk::Paintable,
+    bus_watch: Option<gst::bus::BusWatchGuard>,
+}
+
+impl Player {
+    pub fn new(uri: &str, credentials: Option<Credentials>) -> Result<Self> {
+        let gtksink = gst::ElementFactory::make("gtk4paintablesink")
+            .build()
+            .context("gtk4paintablesink is not available")?;
+        let paintable = gtksink.property::<gdk::Paintable>("paintable");
+
+        // videoconvert passes GL frames through untouched, and converts
+        // software-decoded formats the sink cannot take (e.g. 10-bit 4:4:4).
+        let sink = gst::Bin::new();
+        let convert = gst::ElementFactory::make("videoconvert").build()?;
+        sink.add_many([&convert, &gtksink])?;
+        convert.link(&gtksink)?;
+        let pad = convert.static_pad("sink").expect("videoconvert has a sink pad");
+        sink.add_pad(&gst::GhostPad::with_target(&pad)?)?;
+
+        let decodebin = gst::ElementFactory::make("uridecodebin3")
+            .property("uri", uri)
+            .build()?;
+        decodebin.connect("source-setup", false, move |args| {
+            let source = args[1].get::<gst::Element>().expect("source-setup gives an element");
+            configure_rtsp_source(&source, credentials.as_ref());
+            None
+        });
+
+        let pipeline = gst::Pipeline::new();
+        pipeline.add_many([&decodebin, sink.upcast_ref()])?;
+
+        // uridecodebin3 creates its video pad once the stream is known.
+        let sink_weak = sink.downgrade();
+        decodebin.connect_pad_added(move |_, pad| {
+            let Some(sink) = sink_weak.upgrade() else { return };
+            let is_video = pad
+                .current_caps()
+                .or_else(|| Some(pad.query_caps(None)))
+                .and_then(|caps| caps.structure(0).map(|s| s.name().starts_with("video/")))
+                .unwrap_or(false);
+            let sink_pad = sink.static_pad("sink").expect("sink has a sink pad");
+            if is_video && !sink_pad.is_linked() {
+                if let Err(err) = pad.link(&sink_pad) {
+                    eprintln!("mp-cam: failed to link video pad: {err:?}");
+                }
+            }
+        });
+
+        Ok(Self { pipeline, paintable, bus_watch: None })
+    }
+
+    /// Start playing. `on_error` is called on the GTK main thread with a
+    /// message suitable for showing to the user.
+    pub fn play(&mut self, on_error: impl Fn(String) + 'static) -> Result<()> {
+        let bus = self.pipeline.bus().ok_or_else(|| anyhow!("pipeline has no bus"))?;
+        let watch = bus.add_watch_local(move |_, msg| {
+            if let gst::MessageView::Error(err) = msg.view() {
+                let message = user_message(&err);
+                eprintln!("mp-cam: {message} ({:?})", err.debug());
+                on_error(message);
+            }
+            glib::ControlFlow::Continue
+        })?;
+        self.bus_watch = Some(watch);
+        self.pipeline.set_state(gst::State::Playing)?;
+        Ok(())
+    }
+}
+
+impl Drop for Player {
+    fn drop(&mut self) {
+        self.bus_watch.take();
+        let _ = self.pipeline.set_state(gst::State::Null);
+    }
+}
+
+/// Turn a GStreamer error into something a user can act on.
+fn user_message(err: &gst::message::Error) -> String {
+    let error = err.error();
+    let debug = err.debug().map(|d| d.to_string()).unwrap_or_default();
+    if error.matches(gst::ResourceError::NotAuthorized) || debug.contains("Unauthorized (401)") {
+        "the camera refused the user name or password".into()
+    } else {
+        error.to_string()
+    }
+}
+
+fn configure_rtsp_source(source: &gst::Element, credentials: Option<&Credentials>) {
+    if source.factory().map(|f| f.name()) != Some("rtspsrc".into()) {
+        return;
+    }
+    source.set_property("latency", RTSP_LATENCY_MS);
+    // Reolink cameras are much more reliable over TCP than UDP.
+    source.set_property_from_str("protocols", "tcp");
+    if let Some(c) = credentials {
+        source.set_property("user-id", &c.username);
+        source.set_property("user-pw", &c.password);
+    }
+}

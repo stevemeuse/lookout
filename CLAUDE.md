@@ -1,0 +1,45 @@
+
+A linux based client for viewing IP cameras
+
+Initial version to be based off of Reolink Cameras and doorbells
+
+Capabilities:
+
+- Performance tuned for Linux
+-- the focus is not on multi-platform support, but specifically linux
+- Auto discovery of cameras on the local network
+- ONVIF support
+- Single/Multi viewing
+- Configuration of camera options
+- replay of clips that are stored on the cameras
+-- possible playback mode?
+
+
+
+## Decisions (2026-12-19)
+
+- Stack: Rust + GTK4 (gtk4-rs), desktop GUI app (no daemon)
+- Video: GStreamer (gstreamer-rs); hardware decoding through NVDEC (nvh264dec/nvh265dec) on NVIDIA, with a software fallback
+- Target system: Ubuntu/Debian on X11 with an NVIDIA GPU; package as .deb
+- Credentials: system keyring through the Secret Service API (never plain text)
+- Test hardware: wired Reolink PoE/WiFi cameras and a Reolink Video Doorbell
+- Scale: 5–9 cameras at once (3x3 grid)
+- Grid tiles use the substream; single view switches to the main stream
+
+### Milestone 1 (MVP)
+- ONVIF WS-Discovery of cameras on the LAN
+- Add a camera with credentials and get its stream URIs (ONVIF Media, Reolink RTSP)
+- Live view in single and grid layouts
+
+### Later
+- Clip playback from the camera's SD card (Reolink HTTP API or ONVIF Profile G)
+- Camera configuration
+- Doorbell features (ring events, two-way audio)
+
+## Build and run notes
+
+- Build: `cargo build --release`. Run: `./target/release/mp-cam [camera IP or URI]`; any `scheme://` URI (including `file://`) is played as given
+- The gtk4paintablesink plugin is not packaged on Mint 22 / Ubuntu 24.04: it is built in from the `gst-plugin-gtk4` crate (library name `gstgtk4`)
+- NVDEC can only hand GPU frames to GTK with a desktop GL context, so main.rs sets `GDK_DEBUG=gl-prefer-gl`. GTK's default GLES context makes nvh264dec fall back to system memory, and `GDK_DEBUG=gl-glx` segfaults on the NVIDIA driver
+- Do not put glsinkbin in front of gtk4paintablesink: its GL elements fail to find a GL context here (seen on reconnect). gtk4paintablesink takes NVDEC GL frames directly
+- `MP_CAM_HWDEC=0` forces software decoding

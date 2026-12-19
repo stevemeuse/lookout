@@ -1,0 +1,18 @@
+[package]
+name = "mp-cam"
+version = "0.1.0"
+edition = "2021"
+description = "Linux client for viewing IP cameras (Reolink, ONVIF)"
+license = "MIT"
+
+[dependencies]
+gtk = { package = "gtk4", version = "0.10", features = ["v4_14"] }
+gst = { package = "gstreamer", version = "0.24" }
+gst-video = { package = "gstreamer-video", version = "0.24" }
+# Built in and registered statically: Ubuntu 24.04 / Mint 22 ship no gtk4paintablesink package.
+gst-plugin-gtk4 = { version = "0.14", features = ["gtk_v4_14", "x11glx", "x11egl"] }
+anyhow = "1"
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
