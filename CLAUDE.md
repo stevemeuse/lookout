@@ -32,7 +32,7 @@ Capabilities:
 - Live view in single and grid layouts
 
 ### Later
-- Clip playback from the camera's SD card (Reolink HTTP API or ONVIF Profile G)
+- Clip playback from the camera's SD card: ON HOLD (2026-12-19). Only the Reolink Video Doorbell stores clips, and it exposes only RTSP (554) and ONVIF (8000). It has no ONVIF Profile G (no recording, search or replay services), Reolink's HTTP API needs HTTP/HTTPS, which are off (HTTPS may not be supported), and port 8000 serves ONVIF only (api.cgi returns 404). Options when revisited: turn on HTTP with a low-privilege user, a firmware update that adds HTTPS, or recording in mp-cam itself
 - Camera configuration
 - Doorbell features (ring events, two-way audio)
 
