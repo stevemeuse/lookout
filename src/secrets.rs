@@ -23,12 +23,18 @@ fn lock() -> std::sync::MutexGuard<'static, ()> {
     LOCK.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
-const SCHEMA_NAME: &str = "io.github.mpcam.Camera";
+const SCHEMA_NAME: &str = "io.github.lookout.Camera";
+/// The schema used before the app was renamed from mp-cam (see `migrate`).
+const LEGACY_SCHEMA_NAME: &str = "io.github.mpcam.Camera";
 const ID_ATTRIBUTE: &str = "camera-id";
 
 fn schema() -> Schema {
+    schema_named(SCHEMA_NAME)
+}
+
+fn schema_named(name: &str) -> Schema {
     Schema::new(
-        SCHEMA_NAME,
+        name,
         SchemaFlags::NONE,
         HashMap::from([(ID_ATTRIBUTE, SchemaAttributeType::String)]),
     )
@@ -59,6 +65,18 @@ pub fn lookup(camera_id: &str) -> Result<Option<String>> {
     .context("could not read the password from the keyring")
 }
 
+/// A password saved by mp-cam, the app's old name.
+pub fn lookup_legacy(camera_id: &str) -> Result<Option<String>> {
+    let _guard = lock();
+    libsecret::password_lookup_sync(
+        Some(&schema_named(LEGACY_SCHEMA_NAME)),
+        HashMap::from([(ID_ATTRIBUTE, camera_id)]),
+        None::<&gio::Cancellable>,
+    )
+    .map(|p| p.map(|p| p.to_string()))
+    .context("could not read the old password from the keyring")
+}
+
 pub fn clear(camera_id: &str) -> Result<()> {
     let _guard = lock();
     libsecret::password_clear_sync(
@@ -77,8 +95,8 @@ mod tests {
     #[test]
     #[ignore]
     fn store_lookup_clear() {
-        let id = format!("mp-cam-test-{}", uuid::Uuid::new_v4());
-        store(&id, "mp-cam test entry (safe to delete)", "s3cret").unwrap();
+        let id = format!("lookout-test-{}", uuid::Uuid::new_v4());
+        store(&id, "Lookout test entry (safe to delete)", "s3cret").unwrap();
         assert_eq!(lookup(&id).unwrap().as_deref(), Some("s3cret"));
         clear(&id).unwrap();
         assert_eq!(lookup(&id).unwrap(), None);
@@ -95,10 +113,10 @@ mod tests {
             .map(|i| {
                 let barrier = barrier.clone();
                 std::thread::spawn(move || {
-                    let id = format!("mp-cam-test-{}", uuid::Uuid::new_v4());
+                    let id = format!("lookout-test-{}", uuid::Uuid::new_v4());
                     let password = format!("pw{i}");
                     barrier.wait();
-                    let stored = store(&id, "mp-cam test entry (safe to delete)", &password);
+                    let stored = store(&id, "Lookout test entry (safe to delete)", &password);
                     let found = lookup(&id);
                     let _ = clear(&id);
                     (stored.is_ok(), found.ok().flatten() == Some(password))

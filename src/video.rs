@@ -51,9 +51,9 @@ fn share_cuda_context(message: &gst::Message) {
 
 /// Make decodebin pick the NVIDIA decoders before the software ones.
 ///
-/// Set `MP_CAM_HWDEC=0` to force software decoding (useful for debugging).
+/// Set `LOOKOUT_HWDEC=0` to force software decoding (useful for debugging).
 pub fn prefer_hardware_decoders() {
-    if std::env::var("MP_CAM_HWDEC").as_deref() == Ok("0") {
+    if std::env::var("LOOKOUT_HWDEC").as_deref() == Ok("0") {
         return;
     }
     let registry = gst::Registry::get();
@@ -113,7 +113,7 @@ impl Player {
             let sink_pad = sink.static_pad("sink").expect("sink has a sink pad");
             if is_video && !sink_pad.is_linked() {
                 if let Err(err) = pad.link(&sink_pad) {
-                    eprintln!("mp-cam: failed to link video pad: {err:?}");
+                    eprintln!("lookout: failed to link video pad: {err:?}");
                 }
             } else {
                 // Audio (Reolink streams carry AAC) or a second video stream:
@@ -139,7 +139,7 @@ impl Player {
             match msg.view() {
                 gst::MessageView::Error(err) => {
                     let message = user_message(&err);
-                    eprintln!("mp-cam: {message} ({:?})", err.debug());
+                    eprintln!("lookout: {message} ({:?})", err.debug());
                     on_error(message);
                 }
                 // A live camera stream should never end: treat it as a failure.
@@ -187,7 +187,7 @@ fn discard(pipeline: &gst::Pipeline, pad: &gst::Pad) {
         Ok(())
     })();
     if let Err(err) = result {
-        eprintln!("mp-cam: could not discard pad {}: {err:#}", pad.name());
+        eprintln!("lookout: could not discard pad {}: {err:#}", pad.name());
     }
 }
 

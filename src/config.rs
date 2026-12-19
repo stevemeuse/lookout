@@ -1,4 +1,4 @@
-//! The saved camera list: `~/.config/mp-cam/cameras.toml`.
+//! The saved camera list: `~/.config/lookout/cameras.toml`.
 //!
 //! Holds no passwords: those are in the system keyring (see `secrets`).
 
@@ -17,7 +17,7 @@ pub struct Config {
 }
 
 pub fn path() -> PathBuf {
-    gtk::glib::user_config_dir().join("mp-cam").join("cameras.toml")
+    gtk::glib::user_config_dir().join("lookout").join("cameras.toml")
 }
 
 impl Config {
@@ -117,7 +117,7 @@ mod tests {
     }
 
     fn temp_path(name: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("mp-cam-test-{}-{name}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("lookout-test-{}-{name}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         dir.join("cameras.toml")
     }

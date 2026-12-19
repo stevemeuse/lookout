@@ -167,7 +167,7 @@ pub fn build_main_window(app: &gtk::Application, initial: Option<&str>) {
             let path = config::path();
             let backup = path.with_extension("toml.bad");
             let _ = std::fs::rename(&path, &backup);
-            eprintln!("mp-cam: {err:#}; moved it to {}", backup.display());
+            eprintln!("lookout: {err:#}; moved it to {}", backup.display());
             (Config::default(), Some(format!("{err:#}. It was moved to {}.", backup.display())))
         }
     };
@@ -256,7 +256,7 @@ pub fn build_main_window(app: &gtk::Application, initial: Option<&str>) {
 
     let window = gtk::ApplicationWindow::builder()
         .application(app)
-        .title("mp-cam")
+        .title("Lookout")
         .default_width(1400)
         .default_height(820)
         .titlebar(&header)
@@ -369,7 +369,7 @@ pub fn build_main_window(app: &gtk::Application, initial: Option<&str>) {
         state.show_grid();
     }
 
-    // `mp-cam <URI>` plays it without saving; `mp-cam <IP>` opens Add.
+    // `lookout <URI>` plays it without saving; `lookout <IP>` opens Add.
     match initial {
         Some(uri) if uri.contains("://") => state.play_unsaved(uri),
         Some(address) => state.add_manual(Some(address)),
@@ -432,7 +432,7 @@ impl State {
         match self.config.borrow().save() {
             Ok(()) => true,
             Err(err) => {
-                eprintln!("mp-cam: {err:#}");
+                eprintln!("lookout: {err:#}");
                 self.show(Look::Error, "Could not save the camera list", &format!("{err:#}"));
                 false
             }
@@ -457,7 +457,7 @@ impl State {
     /// Show an error for camera `id` (None for unsaved streams) in the video
     /// area, the status line, the sidebar and on stderr.
     fn show_error(&self, id: Option<&str>, name: &str, error: &str) {
-        eprintln!("mp-cam: {name}: {error}");
+        eprintln!("lookout: {name}: {error}");
         if error == NotAuthorized.to_string() && id.is_some() {
             self.show(
                 Look::LoginError,
@@ -504,7 +504,7 @@ impl State {
             match resolved {
                 Ok(r) => state.play(&r.uri, &r.description, Some(r.credentials), id, name),
                 Err(ResolveError::NoPassword) => {
-                    eprintln!("mp-cam: {name}: no password in the keyring");
+                    eprintln!("lookout: {name}: no password in the keyring");
                     state.sidebar().set_problem(&camera.id, Some("no saved password"));
                     state.show(
                         Look::LoginError,
@@ -878,7 +878,7 @@ impl State {
         let id_owned = id.to_string();
         glib::spawn_future_local(async move {
             if let Ok(Err(err)) = gio::spawn_blocking(move || secrets::clear(&id_owned)).await {
-                eprintln!("mp-cam: {err:#}");
+                eprintln!("lookout: {err:#}");
             }
         });
         self.refresh_sidebar();
@@ -928,12 +928,12 @@ fn check_and_store_login(camera: &SavedCamera, password: Option<String>) -> anyh
             Err(err) if err.downcast_ref::<NotAuthorized>().is_some() => return Err(err),
             // ONVIF unreachable or off: save anyway, playing falls back to RTSP.
             Err(err) => {
-                eprintln!("mp-cam: {}: could not check the login over ONVIF: {err:#}", camera.name);
+                eprintln!("lookout: {}: could not check the login over ONVIF: {err:#}", camera.name);
                 None
             }
         }
     };
-    let label = format!("mp-cam camera: {} ({})", camera.name, camera.host);
+    let label = format!("Lookout camera: {} ({})", camera.name, camera.host);
     secrets::store(&camera.id, &label, &credentials.password)?;
     Ok(streams)
 }

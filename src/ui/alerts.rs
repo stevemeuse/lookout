@@ -237,12 +237,12 @@ impl Alerts {
                         }
                     }
                     Update::Lost(problem) => {
-                        eprintln!("mp-cam: {name}: events: {problem}; reconnecting");
+                        eprintln!("lookout: {name}: events: {problem}; reconnecting");
                         activity.clear_active();
                         (alerts.on_activity)(&id, None);
                     }
                     Update::Stopped(problem) => {
-                        eprintln!("mp-cam: {name}: motion alerts stopped: {problem}");
+                        eprintln!("lookout: {name}: motion alerts stopped: {problem}");
                         (alerts.on_activity)(&id, None);
                     }
                 }

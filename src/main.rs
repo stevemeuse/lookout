@@ -4,6 +4,7 @@ mod discovery;
 mod https;
 mod onvif;
 mod onvif_events;
+mod migrate;
 mod reolink;
 mod reolink_api;
 mod secrets;
@@ -12,14 +13,19 @@ mod video;
 
 use gtk::prelude::*;
 
-const APP_ID: &str = "io.github.mpcam.MpCam";
+const APP_ID: &str = "io.github.lookout.Lookout";
 
 fn main() -> anyhow::Result<()> {
+    // Before anything reads the camera list.
+    if let Err(err) = migrate::from_mp_cam() {
+        eprintln!("lookout: could not move the settings over from mp-cam: {err:#}");
+    }
+
     // Command-line tools: print results and exit.
     match std::env::args().nth(1).as_deref() {
         // List ONVIF cameras on the network.
         Some("--discover") => return print_discovered(),
-        // `--probe <IP or device service URL> [user]`, password in MP_CAM_PASSWORD:
+        // `--probe <IP or device service URL> [user]`, password in LOOKOUT_PASSWORD:
         // show what the camera reports over ONVIF.
         Some("--probe") => return print_probe(),
         // `--reolink <saved camera's IP, name or id> <GetCommand> [JSON param] [--range]`:
@@ -43,7 +49,7 @@ fn main() -> anyhow::Result<()> {
     gstgtk4::plugin_register_static()?;
     video::prefer_hardware_decoders();
 
-    // Optional: `mp-cam <camera IP or URI>` connects at startup.
+    // Optional: `lookout <camera IP or URI>` connects at startup.
     let initial = std::env::args().nth(1);
 
     let app = gtk::Application::builder().application_id(APP_ID).build();
@@ -74,10 +80,10 @@ fn print_probe() -> anyhow::Result<()> {
     let mut args = std::env::args().skip(2);
     let target = args
         .next()
-        .ok_or_else(|| anyhow::anyhow!("usage: mp-cam --probe <IP or device service URL> [user]"))?;
+        .ok_or_else(|| anyhow::anyhow!("usage: lookout --probe <IP or device service URL> [user]"))?;
     let credentials = camera::Credentials {
         username: args.next().unwrap_or_else(|| "admin".into()),
-        password: std::env::var("MP_CAM_PASSWORD").unwrap_or_default(),
+        password: std::env::var("LOOKOUT_PASSWORD").unwrap_or_default(),
     };
     // A bare IP is assumed to be a Reolink camera (ONVIF on port 8000).
     let url = if target.contains("://") {
@@ -96,7 +102,7 @@ fn print_probe() -> anyhow::Result<()> {
 
 fn print_reolink() -> anyhow::Result<()> {
     use anyhow::{bail, Context};
-    let usage = "usage: mp-cam --reolink <saved camera's IP, name or id> <GetCommand> [JSON param] [--range]";
+    let usage = "usage: lookout --reolink <saved camera's IP, name or id> <GetCommand> [JSON param] [--range]";
     let args: Vec<String> = std::env::args().skip(2).collect();
     let with_range = args.iter().any(|a| a == "--range");
     let args: Vec<&String> = args.iter().filter(|a| *a != "--range").collect();
@@ -153,7 +159,7 @@ fn saved_camera(target: &str) -> anyhow::Result<(camera::SavedCamera, camera::Cr
 fn print_events() -> anyhow::Result<()> {
     use std::io::Write;
     use std::time::{Duration, Instant};
-    let usage = "usage: mp-cam --events <saved camera's IP, name or id> [seconds]";
+    let usage = "usage: lookout --events <saved camera's IP, name or id> [seconds]";
     let args: Vec<String> = std::env::args().skip(2).collect();
     let Some(target) = args.first() else { anyhow::bail!(usage) };
     let duration = args.get(1).map(|s| s.parse::<u64>()).transpose()?.map(Duration::from_secs);

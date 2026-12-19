@@ -231,12 +231,12 @@ impl Inner {
         let name = &self.camera.name;
         match &err {
             ResolveError::NotAuthorized => {
-                eprintln!("mp-cam: {name}: the camera refused the user name or password");
+                eprintln!("lookout: {name}: the camera refused the user name or password");
                 self.set_status(false, "Wrong user name or password");
                 (self.on_problem)(&self.camera.id, Some("wrong user name or password"));
             }
             ResolveError::NoPassword => {
-                eprintln!("mp-cam: {name}: no password in the keyring");
+                eprintln!("lookout: {name}: no password in the keyring");
                 self.set_status(false, "No saved password");
                 (self.on_problem)(&self.camera.id, Some("no saved password"));
             }
@@ -244,7 +244,7 @@ impl Inner {
                 let failures = self.failures.get() + 1;
                 self.failures.set(failures);
                 let delay = retry_delay(failures);
-                eprintln!("mp-cam: {name}: {message}; retrying in {} s", delay.as_secs());
+                eprintln!("lookout: {name}: {message}; retrying in {} s", delay.as_secs());
                 self.set_status(false, &format!("{message}\nRetrying in {} s", delay.as_secs()));
                 let weak = Rc::downgrade(self);
                 let source = glib::timeout_add_local_once(delay, move || {

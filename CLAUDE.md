@@ -1,3 +1,5 @@
+# Lookout
+
 
 A linux based client for viewing IP cameras
 
@@ -32,31 +34,33 @@ Capabilities:
 - Live view in single and grid layouts
 
 ### Later
-- Clip playback from the camera's SD card: ON HOLD (2026-12-19). Only the Reolink Video Doorbell stores clips, and it exposes only RTSP (554) and ONVIF (8000). It has no ONVIF Profile G (no recording, search or replay services), Reolink's HTTP API needs HTTP/HTTPS, which are off (HTTPS may not be supported), and port 8000 serves ONVIF only (api.cgi returns 404). Options when revisited: turn on HTTP with a low-privilege user, a firmware update that adds HTTPS, or recording in mp-cam itself
+- Clip playback from the camera's SD card: ON HOLD (2026-12-19). Only the Reolink Video Doorbell stores clips, and it exposes only RTSP (554) and ONVIF (8000). It has no ONVIF Profile G (no recording, search or replay services), Reolink's HTTP API needs HTTP/HTTPS, which are off (HTTPS may not be supported), and port 8000 serves ONVIF only (api.cgi returns 404). Options when revisited: turn on HTTP with a low-privilege user, a firmware update that adds HTTPS, or recording in Lookout itself
 - Camera configuration
 - Doorbell features (ring events, two-way audio)
 
 ## Build and run notes
 
-- Build: `cargo build --release`. Run: `./target/release/mp-cam [camera IP or URI]`; any `scheme://` URI (including `file://`) is played as given
+- Renamed from mp-cam to Lookout (2026-12-19). `migrate.rs` moves the old `~/.config/mp-cam/cameras.toml` and keyring entries (schema `io.github.mpcam.Camera`) over once, leaving the old ones in place
+
+- Build: `cargo build --release`. Run: `./target/release/lookout [camera IP or URI]`; any `scheme://` URI (including `file://`) is played as given
 - The gtk4paintablesink plugin is not packaged on Mint 22 / Ubuntu 24.04: it is built in from the `gst-plugin-gtk4` crate (library name `gstgtk4`)
 - NVDEC can only hand GPU frames to GTK with a desktop GL context, so main.rs sets `GDK_DEBUG=gl-prefer-gl`. GTK's default GLES context makes nvh264dec fall back to system memory, and `GDK_DEBUG=gl-glx` segfaults on the NVIDIA driver
 - Do not put glsinkbin in front of gtk4paintablesink: its GL elements fail to find a GL context here (seen on reconnect). gtk4paintablesink takes NVDEC GL frames directly
-- `MP_CAM_HWDEC=0` forces software decoding
-- `mp-cam --discover` prints the ONVIF cameras found on the network. Reolink devices all report the name scope "IPC-BO", so the hardware model is shown instead. Also tested with a non-Reolink ONVIF camera (Tapo C121, ONVIF on port 2020; Reolink uses 8000)
-- `MP_CAM_PASSWORD=... mp-cam --probe <IP or device service URL> [user]` prints what a camera reports over ONVIF (device info, profiles, stream URLs). A bare IP assumes Reolink's ONVIF port 8000
+- `LOOKOUT_HWDEC=0` forces software decoding
+- `lookout --discover` prints the ONVIF cameras found on the network. Reolink devices all report the name scope "IPC-BO", so the hardware model is shown instead. Also tested with a non-Reolink ONVIF camera (Tapo C121, ONVIF on port 2020; Reolink uses 8000)
+- `LOOKOUT_PASSWORD=... mp-cam --probe <IP or device service URL> [user]` prints what a camera reports over ONVIF (device info, profiles, stream URLs). A bare IP assumes Reolink's ONVIF port 8000
 - ONVIF quirks seen in testing: the Reolink doorbell answers a bad password with HTTP 401 and a fault code other than NotAuthorized; GetCapabilities works without authentication on both Reolink and the C121
-- Saved cameras live in `~/.config/mp-cam/cameras.toml` (no passwords). Passwords are in the keyring under the schema `io.github.mpcam.Camera`, keyed by the `camera-id` attribute. Discovered cameras use their ONVIF endpoint (`urn:uuid:...`) as id, so they are followed across IP changes
+- Saved cameras live in `~/.config/lookout/cameras.toml` (no passwords). Passwords are in the keyring under the schema `io.github.lookout.Camera`, keyed by the `camera-id` attribute. Discovered cameras use their ONVIF endpoint (`urn:uuid:...`) as id, so they are followed across IP changes
 - To test the UI without touching the real config, set `XDG_CONFIG_HOME` to a scratch folder. `cargo test -- --ignored` runs the keyring test, which writes and deletes a test entry in the real keyring
 - libsecret is pinned to 0.8: 0.9 depends on glib 0.22, but gtk4 0.10 uses glib 0.21
 - libsecret must not be called from several threads at once (the first concurrent calls race to register its GTypes, and lookups then find nothing): `secrets.rs` serializes every call. Regression test: `cargo test parallel_first_calls -- --ignored`
 - All pipelines share the first CUDA context (bus sync handler in `video.rs`). With one context per pipeline, the 9-camera grid used 1.6 GB of GPU memory and 1.7 GB of RAM; shared: 290 MB and 550 MB, about 6% of one CPU core, NVDEC about 2.5%
 - Grid tiles play substreams and reconnect on their own (5 s, doubling up to 60 s), except after a login failure. Switching to single view stops all tiles
 - Camera settings (Reolink): the JSON web API over HTTPS (443) in `reolink_api.rs`, through `https.rs`, which pins each camera's certificate fingerprint on first use (`tls_fingerprint` in cameras.toml). Reolink certificates are X.509 v1 (rustls/webpki reject them, hence OpenSSL through native-tls) and mostly identical across devices (key in every firmware), so pinning is weak protection; ECDHE still stops passive sniffing
-- `mp-cam --reolink <camera> <GetCommand> [JSON] [--range]` is deliberately read-only (Get… only)
+- `lookout --reolink <camera> <GetCommand> [JSON] [--range]` is deliberately read-only (Get… only)
 - The settings window is built from each camera's reported ranges (`action: 1`), not a fixed layout. Encoding ranges are one entry per main-stream resolution. SetEnc drops width/height/resolution, which are derived from `size`
 - Reolink RTSP streams carry an AAC audio track: uridecodebin3's audio pad goes to a fakesink, because an unlinked pad stops rtspsrc with "not-linked"
 - ONVIF timeouts are retried, not answered with Reolink's fixed RTSP URL: `h264Preview_01_sub` returns 404 on the doorbell
 - Motion alerts (`ui/alerts.rs`): "Motion alerts" in a camera's ⋯ menu (`alerts = true` in cameras.toml) starts a thread holding an ONVIF pull-point subscription (`onvif_events.rs`, renewed every ~60 s). Tiles show a red outline and badge while something is detected; desktop notifications (gio, freedesktop backend on Cinnamon) at most once a minute per camera, except more specific detections and rings. Clicking one opens the camera (`app.open-camera`)
-- `mp-cam --events <camera> [seconds]` lists a camera's event topics and prints events as they arrive
+- `lookout --events <camera> [seconds]` lists a camera's event topics and prints events as they arrive
 - Doorbell events (tested 2026-12-19): it lists Visitor, PeopleDetect etc., but a walk-past and a button press sent only motion (CellMotionDetector/Motion and VideoSource/MotionAlarm, always in pairs). Reolink apps get rings over their own protocol on port 9000, closed on the doorbell. Visitor/person events are handled if a firmware ever sends them

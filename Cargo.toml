@@ -1,8 +1,8 @@
 [package]
-name = "mp-cam"
+name = "lookout"
 version = "0.1.0"
 edition = "2021"
-description = "Linux client for viewing IP cameras (Reolink, ONVIF)"
+description = "Lookout: live view, motion alerts and settings for IP cameras on Linux"
 license = "MIT"
 
 [dependencies]

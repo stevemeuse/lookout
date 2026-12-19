@@ -79,7 +79,7 @@ pub fn show(
         let (sections, fingerprint) = match result {
             Ok(Ok(loaded)) => loaded,
             Ok(Err(err)) => {
-                eprintln!("mp-cam: {}: reading settings failed: {err:#}", camera.name);
+                eprintln!("lookout: {}: reading settings failed: {err:#}", camera.name);
                 stack.add_named(&centered_message(&explain(&err), false), Some("error"));
                 stack.set_visible_child_name("error");
                 return;
@@ -105,7 +105,7 @@ fn load(camera: &SavedCamera) -> Result<(Vec<(&'static SectionDef, Reply)>, Stri
         // Not every model has every section (e.g. no IR lights).
         match session.get(def.get, json!({"channel": 0}), true) {
             Ok(reply) => sections.push((def, reply)),
-            Err(err) => eprintln!("mp-cam: {}: {} not available: {err:#}", camera.name, def.get),
+            Err(err) => eprintln!("lookout: {}: {} not available: {err:#}", camera.name, def.get),
         }
     }
     let fingerprint = session.fingerprint().to_string();
@@ -293,7 +293,7 @@ fn build_page(
                     on_applied(&camera.id, Applied { encoding_changed });
                 }
                 Ok(Err(err)) => {
-                    eprintln!("mp-cam: {}: saving settings failed: {err:#}", camera.name);
+                    eprintln!("lookout: {}: saving settings failed: {err:#}", camera.name);
                     status.set_label(&format!("Not saved: {err:#}"));
                 }
                 Err(_) => status.set_label("Saving crashed."),

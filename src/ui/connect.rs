@@ -77,7 +77,7 @@ pub async fn resolve(
                 }
                 Ok(Err(err)) => {
                     // ONVIF may simply be turned off: try Reolink's fixed URL.
-                    eprintln!("mp-cam: {}: ONVIF failed, trying Reolink's RTSP URL: {err:#}", camera.name);
+                    eprintln!("lookout: {}: ONVIF failed, trying Reolink's RTSP URL: {err:#}", camera.name);
                     let uri = reolink::rtsp_url(&camera.host, kind);
                     return Ok(Resolved {
                         description: format!("{} · {uri} (ONVIF failed: {err:#})", camera.name),
