@@ -21,7 +21,7 @@ use crate::reolink_api::Session;
 const SPEED: i64 = 32;
 /// After a move stops, the camera needs a moment before it reports where it is.
 const SETTLE: Duration = Duration::from_millis(500);
-/// Roughly how long the E1 Zoom takes to refocus.
+/// Roughly how long the E1 Zoom takes to refocus after a zoom.
 const REFOCUS: Duration = Duration::from_millis(2500);
 
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -67,7 +67,6 @@ pub enum Command {
     Stop,
     ZoomTo(i64),
     FocusTo(i64),
-    SetAutofocus(bool),
 }
 
 impl Command {
@@ -132,19 +131,20 @@ fn run(
     }
     let fingerprint = camera.tls_fingerprint.is_none().then(|| session.fingerprint().to_string());
     let position = position(&session).unwrap_or_default();
+    let mut focus = FocusState { switchable: abilities.autofocus_switch, autofocus: position.autofocus, zoomed: false };
     if updates.send_blocking(Update::Ready { abilities, position, fingerprint }).is_err() {
         let _ = session.logout();
         return;
     }
 
     while let Ok(command) = commands.recv_blocking() {
-        let mut result = execute(&session, command);
+        let mut result = execute(&session, command, &mut focus);
         // The session may have expired (Reolink leases last an hour).
         if result.as_ref().is_err_and(|e| format!("{e:#}").contains("login")) {
             match login() {
                 Ok(fresh) => {
                     session = fresh;
-                    result = execute(&session, command);
+                    result = execute(&session, command, &mut focus);
                 }
                 Err(err) => result = Err(err),
             }
@@ -161,30 +161,49 @@ fn run(
     let _ = session.logout();
 }
 
+/// Focus mode, managed by the commands: using the focus controls turns the
+/// camera's autofocus off (it would fight them), zooming turns it back on,
+/// and the zoom itself makes the camera refocus.
+struct FocusState {
+    /// The camera can turn autofocus off.
+    switchable: bool,
+    /// As last set or read; None if unknown.
+    autofocus: Option<bool>,
+    /// The zoom changed since the last Stop.
+    zoomed: bool,
+}
+
+impl FocusState {
+    fn set_autofocus(&mut self, session: &Session, on: bool) -> Result<()> {
+        if self.switchable && self.autofocus != Some(on) {
+            session.set("SetAutoFocus", json!({"AutoFocus": {"channel": 0, "disable": i64::from(!on)}}))?;
+            self.autofocus = Some(on);
+        }
+        Ok(())
+    }
+}
+
 /// Run one command; returns the new position when it may have changed.
-fn execute(session: &Session, command: Command) -> Result<Option<Position>> {
+fn execute(session: &Session, command: Command, focus: &mut FocusState) -> Result<Option<Position>> {
+    match command {
+        Command::ZoomTo(_) | Command::ZoomIn | Command::ZoomOut => {
+            focus.set_autofocus(session, true)?;
+            focus.zoomed = true;
+        }
+        Command::FocusTo(_) | Command::FocusNear | Command::FocusFar => focus.set_autofocus(session, false)?,
+        _ => {}
+    }
     match command {
         Command::ZoomTo(pos) | Command::FocusTo(pos) => {
             let op = if matches!(command, Command::ZoomTo(_)) { "ZoomPos" } else { "FocusPos" };
             session.set("StartZoomFocus", json!({"ZoomFocus": {"channel": 0, "op": op, "pos": pos}}))?;
             Ok(None) // The slider already shows where it is going.
         }
-        Command::SetAutofocus(on) => {
-            session.set("SetAutoFocus", json!({"AutoFocus": {"channel": 0, "disable": i64::from(!on)}}))?;
-            if on {
-                // Turning autofocus on does not refocus by itself (it only
-                // happens when the zoom changes): ask for the zoom it is
-                // already at, which starts a refocus without moving.
-                if let Some(zoom) = position(session)?.zoom {
-                    session.set("StartZoomFocus", json!({"ZoomFocus": {"channel": 0, "op": "ZoomPos", "pos": zoom}}))?;
-                    std::thread::sleep(REFOCUS);
-                }
-            }
-            Ok(Some(position(session)?))
-        }
         Command::Stop => {
             session.set("PtzCtrl", json!({"channel": 0, "op": "Stop"}))?;
-            std::thread::sleep(SETTLE);
+            // After a zoom, wait for the refocus so the focus slider is right.
+            let refocusing = std::mem::take(&mut focus.zoomed) && focus.autofocus == Some(true);
+            std::thread::sleep(if refocusing { REFOCUS } else { SETTLE });
             Ok(Some(position(session)?))
         }
         _ => {

@@ -36,8 +36,6 @@ struct Inner {
     zoom: gtk::Scale,
     focus_row: gtk::Box,
     focus: gtk::Scale,
-    focus_steps: [gtk::Button; 2],
-    autofocus: gtk::ToggleButton,
     message: gtk::Label,
     commands: RefCell<Option<async_channel::Sender<Command>>>,
     /// Bumped on every connect; updates from an older camera are ignored.
@@ -68,12 +66,6 @@ impl PtzPanel {
         let focus = slider();
         let (zoom_row, zoom_steps) = slider_row("ZOOM", &zoom, "list-remove-symbolic", "list-add-symbolic");
         let (focus_row, focus_steps) = slider_row("FOCUS", &focus, "list-remove-symbolic", "list-add-symbolic");
-        let autofocus = gtk::ToggleButton::builder()
-            .label("Auto")
-            .tooltip_text("Autofocus. Off: focus by hand with the slider or − and +.")
-            .css_classes(["lookout-pill"])
-            .build();
-        focus_row.append(&autofocus);
         let message = gtk::Label::builder()
             .css_classes(["lookout-bad", "caption"])
             .wrap(true)
@@ -100,8 +92,6 @@ impl PtzPanel {
             zoom,
             focus_row,
             focus,
-            focus_steps: focus_steps.clone(),
-            autofocus,
             message,
             commands: RefCell::default(),
             generation: Cell::new(0),
@@ -127,16 +117,6 @@ impl PtzPanel {
         hold(&focus_steps[1], &inner, Command::FocusFar);
         connect_slider(&inner, &inner.zoom, Command::ZoomTo);
         connect_slider(&inner, &inner.focus, Command::FocusTo);
-        inner.autofocus.connect_toggled({
-            let inner = Rc::downgrade(&inner);
-            move |button| {
-                let Some(inner) = inner.upgrade() else { return };
-                if !inner.updating.get() {
-                    inner.send(Command::SetAutofocus(button.is_active()));
-                    inner.set_manual_focus(!button.is_active());
-                }
-            }
-        });
         toggle.connect_toggled({
             let inner = Rc::downgrade(&inner);
             move |toggle| {
@@ -222,12 +202,8 @@ impl Inner {
         if let Some((min, max)) = abilities.focus {
             self.focus.set_range(min as f64, max as f64);
         }
-        self.autofocus.set_visible(abilities.autofocus_switch);
         self.updating.set(false);
         self.set_position(position);
-        if !abilities.autofocus_switch {
-            self.set_manual_focus(true);
-        }
         self.message.set_visible(false);
         self.toggle.set_visible(true);
         self.widget.set_visible(self.toggle.is_active());
@@ -241,19 +217,7 @@ impl Inner {
         if let Some(focus) = position.focus {
             self.focus.set_value(focus as f64);
         }
-        if let Some(autofocus) = position.autofocus {
-            self.autofocus.set_active(autofocus);
-            self.set_manual_focus(!autofocus);
-        }
         self.updating.set(false);
-    }
-
-    /// Manual focus controls work only with autofocus off.
-    fn set_manual_focus(&self, manual: bool) {
-        self.focus.set_sensitive(manual);
-        for button in &self.focus_steps {
-            button.set_sensitive(manual);
-        }
     }
 }
 
