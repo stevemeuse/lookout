@@ -22,12 +22,13 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends build-essential pkg-config \
             libgtk-4-dev libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev \
-            libgstreamer-plugins-bad1.0-dev libsecret-1-dev libssl-dev
+            libgstreamer-plugins-bad1.0-dev libsecret-1-dev libssl-dev xvfb
       - uses: dtolnay/rust-toolchain@stable
       - name: Install cargo-deb
         run: cargo install cargo-deb --locked
       - name: Test
-        run: cargo test --locked
+        # The stylesheet test starts GTK, which needs a display.
+        run: xvfb-run -a cargo test --locked
       - name: Build package
         run: cargo deb --locked
       - name: Install and run

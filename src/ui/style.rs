@@ -195,7 +195,7 @@ mod tests {
 
     #[test]
     fn stylesheet_parses() {
-        gtk::init().ok(); // Without a display the provider still parses.
+        gtk::init().expect("GTK needs a display (in CI: xvfb-run)");
         let provider = gtk::CssProvider::new();
         let errors = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
         let sink = errors.clone();
