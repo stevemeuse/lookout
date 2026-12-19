@@ -10,6 +10,11 @@ GPUs.
 Lookout started with Reolink cameras and doorbells and works with other ONVIF
 cameras too. It runs on Linux only.
 
+![Lookout showing nine cameras in a 3×3 grid, with the camera list on the left](docs/screenshot.webp)
+
+<sub>The camera images are edited photos from Wikimedia Commons (CC BY-SA and
+CC BY), not real feeds. Authors and licences: [screenshot credits](docs/screenshot-credits.md).</sub>
+
 ## Features
 
 - **Discovery**: finds ONVIF cameras on the local network (WS-Discovery) and
@@ -156,4 +161,5 @@ from the camera: they never change its settings.
 
 ## License
 
-[MIT](LICENSE)
+[MIT](LICENSE). The photos in the screenshot are under their own licences: see
+[screenshot credits](docs/screenshot-credits.md).
