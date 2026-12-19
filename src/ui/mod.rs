@@ -1,7 +1,9 @@
-//! Main window: enter a camera, play its stream.
+//! Main window: discovered cameras on the left, the playing stream on the right.
 //!
-//! This is the first-window placeholder for milestone 1. The camera list,
-//! discovery results and the grid view will replace the entry fields.
+//! The address and credential fields are a stopgap until cameras are saved
+//! (with passwords in the keyring) and shown in a grid.
+
+mod sidebar;
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -61,13 +63,37 @@ pub fn build_main_window(app: &gtk::Application, initial: Option<&str>) {
     content.append(&picture);
     content.append(&status);
 
+    let sidebar = sidebar::build({
+        let (address, password, status) = (address.clone(), password.clone(), status.clone());
+        move |device| {
+            address.set_text(&device.host.to_string());
+            if password.text().is_empty() {
+                status.set_label(&format!(
+                    "Selected {}. Enter the camera password and press Enter.",
+                    device.display_name()
+                ));
+                password.grab_focus();
+            } else {
+                // Same password as last time: connect at once.
+                address.emit_activate();
+            }
+        }
+    });
+    let paned = gtk::Paned::builder()
+        .orientation(gtk::Orientation::Horizontal)
+        .start_child(&sidebar)
+        .end_child(&content)
+        .resize_start_child(false)
+        .shrink_start_child(false)
+        .build();
+
     let window = gtk::ApplicationWindow::builder()
         .application(app)
         .title("mp-cam")
-        .default_width(1280)
-        .default_height(800)
+        .default_width(1400)
+        .default_height(820)
         .titlebar(&header)
-        .child(&content)
+        .child(&paned)
         .build();
 
     let player: Rc<RefCell<Option<Player>>> = Rc::default();

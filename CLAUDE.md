@@ -43,3 +43,4 @@ Capabilities:
 - NVDEC can only hand GPU frames to GTK with a desktop GL context, so main.rs sets `GDK_DEBUG=gl-prefer-gl`. GTK's default GLES context makes nvh264dec fall back to system memory, and `GDK_DEBUG=gl-glx` segfaults on the NVIDIA driver
 - Do not put glsinkbin in front of gtk4paintablesink: its GL elements fail to find a GL context here (seen on reconnect). gtk4paintablesink takes NVDEC GL frames directly
 - `MP_CAM_HWDEC=0` forces software decoding
+- `mp-cam --discover` prints the ONVIF cameras found on the network. Reolink devices all report the name scope "IPC-BO", so the hardware model is shown instead. Also tested with a non-Reolink ONVIF camera (Tapo C121, ONVIF on port 2020; Reolink uses 8000)
