@@ -14,6 +14,9 @@ gst-plugin-gtk4 = { version = "0.14", features = ["gtk_v4_14", "x11glx", "x11egl
 anyhow = "1"
 roxmltree = "0.21.3"
 uuid = { version = "1.29.3", features = ["v4"] }
+ureq = { version = "3.6.0", default-features = false }
+sha1 = "0.11.0"
+base64 = "0.23.1"
 
 [profile.release]
 lto = "thin"

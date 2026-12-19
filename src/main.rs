@@ -10,9 +10,14 @@ use gtk::prelude::*;
 const APP_ID: &str = "io.github.mpcam.MpCam";
 
 fn main() -> anyhow::Result<()> {
-    // `mp-cam --discover`: list ONVIF cameras on the network and exit.
-    if std::env::args().nth(1).as_deref() == Some("--discover") {
-        return print_discovered();
+    // Command-line tools: print results and exit.
+    match std::env::args().nth(1).as_deref() {
+        // List ONVIF cameras on the network.
+        Some("--discover") => return print_discovered(),
+        // `--probe <IP or device service URL> [user]`, password in MP_CAM_PASSWORD:
+        // show what the camera reports over ONVIF.
+        Some("--probe") => return print_probe(),
+        _ => {}
     }
 
     // GTK defaults to a GLES context, which NVDEC cannot share textures with
@@ -50,6 +55,30 @@ fn print_discovered() -> anyhow::Result<()> {
             d.hardware.as_deref().unwrap_or("-"),
             d.device_service_url().unwrap_or("-"),
         );
+    }
+    Ok(())
+}
+
+fn print_probe() -> anyhow::Result<()> {
+    let mut args = std::env::args().skip(2);
+    let target = args
+        .next()
+        .ok_or_else(|| anyhow::anyhow!("usage: mp-cam --probe <IP or device service URL> [user]"))?;
+    let credentials = camera::Credentials {
+        username: args.next().unwrap_or_else(|| "admin".into()),
+        password: std::env::var("MP_CAM_PASSWORD").unwrap_or_default(),
+    };
+    // A bare IP is assumed to be a Reolink camera (ONVIF on port 8000).
+    let url = if target.contains("://") {
+        target
+    } else {
+        format!("http://{target}:8000/onvif/device_service")
+    };
+    let streams = onvif::get_streams(&url, &credentials)?;
+    let i = &streams.info;
+    println!("{} {}  firmware {}  serial {}", i.manufacturer, i.model, i.firmware, i.serial);
+    for p in &streams.profiles {
+        println!("  {:<12} {:>4}x{:<4} {:<5} {}", p.name, p.width, p.height, p.encoding, p.uri);
     }
     Ok(())
 }

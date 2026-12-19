@@ -115,7 +115,8 @@ fn user_message(err: &gst::message::Error) -> String {
     let error = err.error();
     let debug = err.debug().map(|d| d.to_string()).unwrap_or_default();
     if error.matches(gst::ResourceError::NotAuthorized) || debug.contains("Unauthorized (401)") {
-        "the camera refused the user name or password".into()
+        // The UI recognizes this exact text to flag the camera's login.
+        crate::onvif::NotAuthorized.to_string()
     } else {
         error.to_string()
     }

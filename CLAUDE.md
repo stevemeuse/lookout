@@ -44,3 +44,5 @@ Capabilities:
 - Do not put glsinkbin in front of gtk4paintablesink: its GL elements fail to find a GL context here (seen on reconnect). gtk4paintablesink takes NVDEC GL frames directly
 - `MP_CAM_HWDEC=0` forces software decoding
 - `mp-cam --discover` prints the ONVIF cameras found on the network. Reolink devices all report the name scope "IPC-BO", so the hardware model is shown instead. Also tested with a non-Reolink ONVIF camera (Tapo C121, ONVIF on port 2020; Reolink uses 8000)
+- `MP_CAM_PASSWORD=... mp-cam --probe <IP or device service URL> [user]` prints what a camera reports over ONVIF (device info, profiles, stream URLs). A bare IP assumes Reolink's ONVIF port 8000
+- ONVIF quirks seen in testing: the Reolink doorbell answers a bad password with HTTP 401 and a fault code other than NotAuthorized; GetCapabilities works without authentication on both Reolink and the C121
