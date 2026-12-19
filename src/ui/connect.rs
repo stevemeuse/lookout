@@ -69,6 +69,12 @@ pub async fn resolve(
                 Ok(Err(err)) if err.downcast_ref::<NotAuthorized>().is_some() => {
                     return Err(ResolveError::NotAuthorized);
                 }
+                Ok(Err(err)) if is_timeout(&err) => {
+                    // The camera is there but slow: ask again later rather
+                    // than guess a URL (Reolink's fixed paths do not exist
+                    // on every model, e.g. the doorbell's).
+                    return Err(ResolveError::Other(format!("{err:#}")));
+                }
                 Ok(Err(err)) => {
                     // ONVIF may simply be turned off: try Reolink's fixed URL.
                     eprintln!("mp-cam: {}: ONVIF failed, trying Reolink's RTSP URL: {err:#}", camera.name);
@@ -100,4 +106,9 @@ pub async fn resolve(
         ),
         credentials,
     })
+}
+
+fn is_timeout(err: &anyhow::Error) -> bool {
+    let text = format!("{err:#}").to_ascii_lowercase();
+    text.contains("timeout") || text.contains("timed out")
 }

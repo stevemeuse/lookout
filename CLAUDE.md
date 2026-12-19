@@ -52,3 +52,8 @@ Capabilities:
 - libsecret must not be called from several threads at once (the first concurrent calls race to register its GTypes, and lookups then find nothing): `secrets.rs` serializes every call. Regression test: `cargo test parallel_first_calls -- --ignored`
 - All pipelines share the first CUDA context (bus sync handler in `video.rs`). With one context per pipeline, the 9-camera grid used 1.6 GB of GPU memory and 1.7 GB of RAM; shared: 290 MB and 550 MB, about 6% of one CPU core, NVDEC about 2.5%
 - Grid tiles play substreams and reconnect on their own (5 s, doubling up to 60 s), except after a login failure. Switching to single view stops all tiles
+- Camera settings (Reolink): the JSON web API over HTTPS (443) in `reolink_api.rs`, through `https.rs`, which pins each camera's certificate fingerprint on first use (`tls_fingerprint` in cameras.toml). Reolink certificates are X.509 v1 (rustls/webpki reject them, hence OpenSSL through native-tls) and mostly identical across devices (key in every firmware), so pinning is weak protection; ECDHE still stops passive sniffing
+- `mp-cam --reolink <camera> <GetCommand> [JSON] [--range]` is deliberately read-only (Get… only)
+- The settings window is built from each camera's reported ranges (`action: 1`), not a fixed layout. Encoding ranges are one entry per main-stream resolution. SetEnc drops width/height/resolution, which are derived from `size`
+- Reolink RTSP streams carry an AAC audio track: uridecodebin3's audio pad goes to a fakesink, because an unlinked pad stops rtspsrc with "not-linked"
+- ONVIF timeouts are retried, not answered with Reolink's fixed RTSP URL: `h264Preview_01_sub` returns 404 on the doorbell

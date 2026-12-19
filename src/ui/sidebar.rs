@@ -17,6 +17,7 @@ pub enum Event {
     /// An unsaved discovered camera was clicked.
     Add(DiscoveredDevice),
     EditLogin(String),
+    Settings(String),
     Remove(String),
     /// A network scan finished.
     Scanned(Vec<DiscoveredDevice>),
@@ -233,6 +234,7 @@ impl Sidebar {
             .build();
         let popover = gtk::Popover::builder().child(&menu).build();
         for (label, make_event) in [
+            ("Settings…", Event::Settings as fn(String) -> Event),
             ("Edit login…", Event::EditLogin as fn(String) -> Event),
             ("Remove", Event::Remove as fn(String) -> Event),
         ] {

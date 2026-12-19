@@ -1,8 +1,10 @@
 mod camera;
 mod config;
 mod discovery;
+mod https;
 mod onvif;
 mod reolink;
+mod reolink_api;
 mod secrets;
 mod ui;
 mod video;
@@ -19,6 +21,9 @@ fn main() -> anyhow::Result<()> {
         // `--probe <IP or device service URL> [user]`, password in MP_CAM_PASSWORD:
         // show what the camera reports over ONVIF.
         Some("--probe") => return print_probe(),
+        // `--reolink <saved camera's IP, name or id> <GetCommand> [JSON param] [--range]`:
+        // read a setting through Reolink's web API with the saved login.
+        Some("--reolink") => return print_reolink(),
         _ => {}
     }
 
@@ -82,5 +87,46 @@ fn print_probe() -> anyhow::Result<()> {
     for p in &streams.profiles {
         println!("  {:<12} {:>4}x{:<4} {:<5} {}", p.name, p.width, p.height, p.encoding, p.uri);
     }
+    Ok(())
+}
+
+fn print_reolink() -> anyhow::Result<()> {
+    use anyhow::{bail, Context};
+    let usage = "usage: mp-cam --reolink <saved camera's IP, name or id> <GetCommand> [JSON param] [--range]";
+    let args: Vec<String> = std::env::args().skip(2).collect();
+    let with_range = args.iter().any(|a| a == "--range");
+    let args: Vec<&String> = args.iter().filter(|a| *a != "--range").collect();
+    let (Some(target), Some(cmd)) = (args.first(), args.get(1)) else { bail!(usage) };
+    // Read-only on purpose: Set*, Reboot, Format etc. are not available here.
+    if !cmd.starts_with("Get") {
+        bail!("only Get… commands are allowed here");
+    }
+    let param: serde_json::Value = match args.get(2) {
+        Some(text) => serde_json::from_str(text).context("the parameter is not valid JSON")?,
+        None => serde_json::json!({}),
+    };
+
+    let mut config = config::Config::load()?;
+    let camera = config
+        .cameras
+        .iter()
+        .find(|c| c.host == **target || c.name == **target || c.id == **target)
+        .cloned()
+        .with_context(|| format!("no saved camera matches {target}"))?;
+    let password = secrets::lookup(&camera.id)?.context("no password saved for this camera")?;
+    let credentials = camera::Credentials { username: camera.username.clone(), password };
+
+    let session = reolink_api::Session::login(&camera.host, &credentials, camera.tls_fingerprint.as_deref())?;
+    if camera.tls_fingerprint.is_none() {
+        let fingerprint = session.fingerprint().to_string();
+        eprintln!("Remembered {}'s HTTPS certificate: {}", camera.name, fingerprint);
+        config.upsert(camera::SavedCamera { tls_fingerprint: Some(fingerprint), ..camera.clone() });
+        config.save()?;
+    }
+    let reply = session.get(cmd, param, with_range);
+    session.logout()?;
+    let reply = reply?;
+    let output = serde_json::json!({ "value": reply.value, "range": reply.range });
+    println!("{}", serde_json::to_string_pretty(&output)?);
     Ok(())
 }

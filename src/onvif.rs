@@ -21,7 +21,8 @@ use sha1::{Digest, Sha1};
 
 use crate::camera::{Credentials, StreamKind};
 
-const HTTP_TIMEOUT: Duration = Duration::from_secs(5);
+/// Generous: a busy camera (e.g. while all grid tiles start) can be slow.
+const HTTP_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// The camera rejected the credentials.
 #[derive(Debug)]

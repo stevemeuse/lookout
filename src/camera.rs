@@ -34,6 +34,9 @@ pub struct SavedCamera {
     /// For cameras added by stream URL: play this instead of asking ONVIF.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rtsp_url: Option<String>,
+    /// SHA-256 of the camera's HTTPS certificate, remembered on first use.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tls_fingerprint: Option<String>,
 }
 
 impl SavedCamera {

@@ -3,6 +3,7 @@
 
 mod camera_dialog;
 mod connect;
+mod settings_window;
 mod sidebar;
 mod tile;
 
@@ -360,6 +361,7 @@ impl State {
             Event::Open(id) => self.show_single(&id),
             Event::Add(device) => self.add_discovered(&device),
             Event::EditLogin(id) => self.edit_login(&id),
+            Event::Settings(id) => self.open_settings(&id),
             Event::Remove(id) => self.confirm_remove(&id),
             Event::Scanned(devices) => {
                 let changed = self.config.borrow_mut().update_from_discovery(&devices);
@@ -639,6 +641,7 @@ impl State {
                 username: fields.username,
                 device_url: device.device_service_url().map(String::from),
                 rtsp_url: None,
+                tls_fingerprint: None,
             };
             state.save_camera(camera, Some(fields.password), handle);
         });
@@ -693,7 +696,13 @@ impl State {
                 return state.save_camera(updated, password, handle);
             }
             match camera_from_fields(camera.id.clone(), fields) {
-                Ok((updated, password)) => state.save_camera(updated, password, handle),
+                Ok((mut updated, password)) => {
+                    // Same host: keep its remembered certificate.
+                    if updated.host == camera.host {
+                        updated.tls_fingerprint = camera.tls_fingerprint.clone();
+                    }
+                    state.save_camera(updated, password, handle)
+                }
                 Err(message) => handle.set_error(&message),
             }
         });
@@ -731,6 +740,44 @@ impl State {
             state.show_single(&camera.id);
             state.rebuild_grid(Some(&camera.id));
         });
+    }
+
+    fn open_settings(self: &Rc<Self>, id: &str) {
+        let Some(camera) = self.camera(id) else { return };
+        let on_fingerprint = {
+            let state = Rc::downgrade(self);
+            move |id: &str, fingerprint: String| {
+                let Some(state) = state.upgrade() else { return };
+                let Some(camera) = state.camera(id) else { return };
+                // Trust on first use: remember the certificate for next time.
+                state.config.borrow_mut().upsert(SavedCamera { tls_fingerprint: Some(fingerprint), ..camera });
+                state.save_config();
+            }
+        };
+        let on_applied = {
+            let state = Rc::downgrade(self);
+            move |id: &str, applied: settings_window::Applied| {
+                let Some(state) = state.upgrade() else { return };
+                if applied.encoding_changed {
+                    // The camera restarted its streams with new parameters.
+                    state.streams.borrow_mut().remove(id);
+                    state.reconnect(id);
+                }
+            }
+        };
+        settings_window::show(self.window(), camera, on_fingerprint, on_applied);
+    }
+
+    /// Reconnect a camera wherever it is shown.
+    fn reconnect(self: &Rc<Self>, id: &str) {
+        if self.mode.get() == Mode::Single && self.current.borrow().as_deref() == Some(id) {
+            self.open(id);
+        }
+        if self.tiles_running.get() {
+            if let Some(tile) = self.tiles.borrow().iter().find(|t| t.camera().id == id) {
+                tile.start();
+            }
+        }
     }
 
     fn confirm_remove(self: &Rc<Self>, id: &str) {
@@ -850,6 +897,7 @@ fn camera_from_fields(id: String, fields: Fields) -> Result<(SavedCamera, Option
         username: fields.username,
         device_url: None,
         rtsp_url,
+        tls_fingerprint: None,
     };
     Ok((camera, password))
 }

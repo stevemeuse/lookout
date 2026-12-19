@@ -99,20 +99,27 @@ impl Player {
         let pipeline = gst::Pipeline::new();
         pipeline.add_many([&decodebin, sink.upcast_ref()])?;
 
-        // uridecodebin3 creates its video pad once the stream is known.
+        // uridecodebin3 creates its pads once the streams are known.
         let sink_weak = sink.downgrade();
+        let pipeline_weak = pipeline.downgrade();
         decodebin.connect_pad_added(move |_, pad| {
-            let Some(sink) = sink_weak.upgrade() else { return };
+            let (Some(sink), Some(pipeline)) = (sink_weak.upgrade(), pipeline_weak.upgrade()) else { return };
             let is_video = pad
                 .current_caps()
                 .or_else(|| Some(pad.query_caps(None)))
                 .and_then(|caps| caps.structure(0).map(|s| s.name().starts_with("video/")))
-                .unwrap_or(false);
+                .unwrap_or(false)
+                || pad.name().starts_with("video");
             let sink_pad = sink.static_pad("sink").expect("sink has a sink pad");
             if is_video && !sink_pad.is_linked() {
                 if let Err(err) = pad.link(&sink_pad) {
                     eprintln!("mp-cam: failed to link video pad: {err:?}");
                 }
+            } else {
+                // Audio (Reolink streams carry AAC) or a second video stream:
+                // an unlinked pad makes rtspsrc stop with "not-linked", so
+                // discard its data instead.
+                discard(&pipeline, pad);
             }
         });
 
@@ -163,6 +170,24 @@ fn user_message(err: &gst::message::Error) -> String {
         crate::onvif::NotAuthorized.to_string()
     } else {
         error.to_string()
+    }
+}
+
+/// Link `pad` to a new fakesink that drops everything.
+fn discard(pipeline: &gst::Pipeline, pad: &gst::Pad) {
+    let result = (|| -> Result<()> {
+        let fakesink = gst::ElementFactory::make("fakesink")
+            .property("sync", false)
+            .property("async", false)
+            .build()?;
+        pipeline.add(&fakesink)?;
+        let sink_pad = fakesink.static_pad("sink").context("fakesink has no sink pad")?;
+        pad.link(&sink_pad)?;
+        fakesink.sync_state_with_parent()?;
+        Ok(())
+    })();
+    if let Err(err) = result {
+        eprintln!("mp-cam: could not discard pad {}: {err:#}", pad.name());
     }
 }
 
