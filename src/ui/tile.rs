@@ -231,7 +231,9 @@ impl Inner {
             };
             if inner.status.is_visible() {
                 inner.status.set_visible(false);
-                if let Some(decoder) = inner.player.borrow().as_ref().and_then(|p| p.decoder()) {
+                if let Some(decoder) =
+                    inner.player.try_borrow().ok().and_then(|p| p.as_ref().and_then(|p| p.decoder()))
+                {
                     super::log_decoder(&inner.camera.borrow().name, &decoder);
                 }
                 inner.failures.set(0);

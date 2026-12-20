@@ -651,7 +651,13 @@ impl State {
 
     /// Stop the current stream and start a new connection attempt.
     fn begin_connection(&self, current: Option<&str>) -> u64 {
-        self.player.borrow_mut().take();
+        // New generation first, so the old player's callbacks ignore its
+        // teardown; and drop it outside the borrow, because stopping a
+        // pipeline can run those callbacks right away.
+        let generation = self.generation.get() + 1;
+        self.generation.set(generation);
+        let old = self.player.borrow_mut().take();
+        drop(old);
         if let Some(ptz) = self.ptz.get() {
             ptz.disconnect();
         }
@@ -659,8 +665,6 @@ impl State {
         self.picture.set_paintable(None::<&gdk::Paintable>);
         *self.current.borrow_mut() = current.map(String::from);
         self.sidebar().select(current);
-        let generation = self.generation.get() + 1;
-        self.generation.set(generation);
         generation
     }
 
@@ -876,7 +880,9 @@ impl State {
             };
             if state.view.visible_child_name().as_deref() != Some("video") {
                 state.view.set_visible_child_name("video");
-                let decoder = state.player.borrow().as_ref().and_then(|p| p.decoder());
+                // try_borrow: the player may be being replaced right now.
+                let decoder =
+                    state.player.try_borrow().ok().and_then(|p| p.as_ref().and_then(|p| p.decoder()));
                 match &decoder {
                     Some(d) => {
                         log_decoder(&name, d);
@@ -890,7 +896,8 @@ impl State {
             }
         });
         self.picture.set_paintable(Some(&player.paintable));
-        *self.player.borrow_mut() = Some(player);
+        let old = self.player.borrow_mut().replace(player);
+        drop(old);
     }
 
     // ---- Adding, editing and removing cameras ----
