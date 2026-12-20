@@ -31,6 +31,11 @@ CC BY), not real feeds. Authors and licences: [screenshot credits](docs/screensh
   onto its slots. Drag a tile onto another slot to swap them, or right-click it
   to take it out. Only the view's cameras stream. Grid tiles play the substream and
   single view plays the main stream. Tiles reconnect on their own.
+- **Fullscreen** (F11): only the video, without the menu bar, camera list or
+  status bar. Handy for a spare monitor as a camera wall.
+- **Snapshots**: in single view, the camera button in the status bar (or
+  Ctrl+S) saves the frame on screen, at the stream's full resolution, as a PNG
+  in `~/Pictures/Lookout/`.
 - **Hardware decoding**: H.264 and H.265 on the GPU, picked automatically:
   - NVIDIA: NVDEC (the proprietary driver's CUDA video decoder).
   - Intel and AMD: VA-API, through the Mesa or Intel media driver (tested on
@@ -134,7 +139,9 @@ lookout rtsp://192.0.2.10:554/stream1    # any stream URI, played as given
 | Key | Action |
 | --- | --- |
 | Ctrl+1 / Ctrl+2 | Grid / single camera |
-| Escape | Back to the grid |
+| Escape | Back to the grid; in the grid, leave fullscreen |
+| F11 | Fullscreen |
+| Ctrl+S | Save a snapshot (single view) |
 | Page Up / Page Down | Previous / next page of the grid (fixed layouts) |
 | Ctrl+B | Show or hide the camera list |
 | Ctrl+N | Add a camera |

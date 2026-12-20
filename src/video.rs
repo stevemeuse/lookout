@@ -247,6 +247,8 @@ impl DecoderInfo {
 pub struct Player {
     pipeline: gst::Pipeline,
     pub paintable: gdk::Paintable,
+    /// The video sink, for snapshots of the last frame.
+    sink: gst::Element,
     /// Listening to the camera (single view only).
     pub audio: Option<Arc<StreamAudio>>,
     bus_watch: Option<gst::bus::BusWatchGuard>,
@@ -254,6 +256,11 @@ pub struct Player {
 }
 
 impl Player {
+    /// The frame on screen, at the stream's full resolution.
+    pub fn last_frame(&self) -> Option<gst::Sample> {
+        self.sink.property::<Option<gst::Sample>>("last-sample")
+    }
+
     /// `with_audio`: offer the camera's microphone for listening (single
     /// view). Without, audio is discarded. Talking uses its own session
     /// (see `audio`).
@@ -318,7 +325,14 @@ impl Player {
             }
         });
 
-        Ok(Self { pipeline, paintable, audio, bus_watch: None, used_contexts: Default::default() })
+        Ok(Self {
+            pipeline,
+            paintable,
+            sink: gtksink,
+            audio,
+            bus_watch: None,
+            used_contexts: Default::default(),
+        })
     }
 
     /// Start playing. `on_error` is called on the GTK main thread with a
@@ -430,6 +444,19 @@ pub(crate) fn configure_rtsp_source(source: &gst::Element, credentials: Option<&
         source.set_property("user-id", &c.username);
         source.set_property("user-pw", &c.password);
     }
+}
+
+/// Encode a frame as PNG (blocking: call it off the UI thread).
+pub fn encode_png(frame: &gst::Sample) -> Result<Vec<u8>> {
+    let png = gst_video::convert_sample(
+        frame,
+        &gst::Caps::new_empty_simple("image/png"),
+        gst::ClockTime::from_seconds(10),
+    )
+    .context("could not convert the frame to PNG")?;
+    let buffer = png.buffer().context("the PNG has no data")?;
+    let map = buffer.map_readable().context("could not read the PNG")?;
+    Ok(map.to_vec())
 }
 
 #[cfg(test)]

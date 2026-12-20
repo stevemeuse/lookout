@@ -87,6 +87,8 @@ struct State {
     ptz: OnceCell<PtzPanel>,
     /// Status-bar pill showing or hiding `ptz`.
     controls_button: gtk::ToggleButton,
+    /// Saves the single view's frame as a PNG (Ctrl+S).
+    snapshot_button: gtk::Button,
     /// Listen and Talk, for single-view cameras with audio.
     audio_controls: OnceCell<AudioControls>,
     /// Shows or hides the camera list, to give the video the whole window.
@@ -98,6 +100,8 @@ struct State {
     discovered: RefCell<Vec<DiscoveredDevice>>,
     /// The saved camera being shown.
     current: RefCell<Option<String>>,
+    /// The menu bar and status bar, hidden in fullscreen.
+    chrome: OnceCell<(gtk::Widget, gtk::Widget)>,
     player: RefCell<Option<Player>>,
     /// ONVIF answers per camera id, shared with the tiles.
     streams: StreamCache,
@@ -236,6 +240,7 @@ pub fn build_main_window(app: &gtk::Application, initial: Option<&str>) {
         config: RefCell::new(config),
         discovered: RefCell::default(),
         current: RefCell::default(),
+        chrome: OnceCell::new(),
         player: RefCell::default(),
         streams: StreamCache::default(),
         generation: Cell::new(0),
@@ -251,6 +256,12 @@ pub fn build_main_window(app: &gtk::Application, initial: Option<&str>) {
             .active(settings.show_controls)
             .tooltip_text("Pan, tilt, zoom and focus")
             .css_classes(["lookout-pill"])
+            .build(),
+        snapshot_button: gtk::Button::builder()
+            .icon_name("camera-photo-symbolic")
+            .tooltip_text("Save a snapshot to Pictures/Lookout (Ctrl+S)")
+            .css_classes(["lookout-pill"])
+            .visible(false)
             .build(),
         sidebar_button: gtk::ToggleButton::builder()
             .label("Cameras")
@@ -319,6 +330,7 @@ pub fn build_main_window(app: &gtk::Application, initial: Option<&str>) {
     status_bar.append(&state.grid_button);
     status_bar.append(&state.main_stream);
     status_bar.append(&state.controls_button);
+    status_bar.append(&state.snapshot_button);
     for widget in state.audio_controls.get().expect("set above").widgets() {
         status_bar.append(&widget);
     }
@@ -342,12 +354,13 @@ pub fn build_main_window(app: &gtk::Application, initial: Option<&str>) {
         .build();
     // Hidden, the sidebar gives its width to the video; the paned keeps
     // its position for when it comes back.
-    state.sidebar_button.bind_property("active", &sidebar.widget, "visible").sync_create().build();
+    sidebar.widget.set_visible(state.sidebar_button.is_active());
     state.sidebar_button.connect_toggled({
         let state = Rc::downgrade(&state);
         move |button| {
             if let Some(state) = state.upgrade() {
                 state.update_settings(|s| s.show_sidebar = button.is_active());
+                state.update_chrome();
             }
         }
     });
@@ -361,6 +374,7 @@ pub fn build_main_window(app: &gtk::Application, initial: Option<&str>) {
     canvas.append(&paned);
     canvas.append(&status_bar);
     let menu_bar = gtk::PopoverMenuBar::from_model(Some(&menu_model()));
+    let _ = state.chrome.set((menu_bar.clone().upcast(), status_bar.clone().upcast()));
     let content = gtk::Box::new(gtk::Orientation::Vertical, 0);
     content.append(&menu_bar);
     content.append(&canvas);
@@ -378,6 +392,18 @@ pub fn build_main_window(app: &gtk::Application, initial: Option<&str>) {
         .child(&content)
         .build();
     let _ = state.window.set(window.clone());
+    // Fullscreen (F11, or the window manager's own) shows only the video.
+    window.connect_fullscreened_notify({
+        let state = Rc::downgrade(&state);
+        move |window| {
+            if let Some(state) = state.upgrade() {
+                state.update_chrome();
+                if let Some(action) = window.lookup_action("fullscreen") {
+                    action.change_state(&window.is_fullscreen().to_variant());
+                }
+            }
+        }
+    });
     add_actions(&state, app);
     window.connect_close_request({
         let state = Rc::downgrade(&state);
@@ -445,6 +471,14 @@ pub fn build_main_window(app: &gtk::Application, initial: Option<&str>) {
             }
         }
     });
+    state.snapshot_button.connect_clicked({
+        let state = Rc::downgrade(&state);
+        move |_| {
+            if let Some(state) = state.upgrade() {
+                state.snapshot();
+            }
+        }
+    });
     state.page_previous.connect_clicked({
         let state = Rc::downgrade(&state);
         move |_| {
@@ -487,9 +521,15 @@ pub fn build_main_window(app: &gtk::Application, initial: Option<&str>) {
         gtk::ShortcutTrigger::parse_string("Escape"),
         Some(gtk::CallbackAction::new({
             let state = Rc::downgrade(&state);
+            // In fullscreen: single view back to the grid, then the grid
+            // out of fullscreen.
             move |_, _| match state.upgrade() {
                 Some(state) if state.mode.get() == Mode::Single => {
                     state.show_grid();
+                    glib::Propagation::Stop
+                }
+                Some(state) if state.window().is_fullscreen() => {
+                    state.window().unfullscreen();
                     glib::Propagation::Stop
                 }
                 _ => glib::Propagation::Proceed,
@@ -846,12 +886,75 @@ impl State {
 
     // ---- Grid and single view ----
 
+    /// Show the menu bar, camera list and status bar, unless fullscreen.
+    fn update_chrome(&self) {
+        let full = self.window.get().is_some_and(|w| w.is_fullscreen());
+        if let Some((menu_bar, status_bar)) = self.chrome.get() {
+            menu_bar.set_visible(!full);
+            status_bar.set_visible(!full);
+        }
+        if let Some(sidebar) = self.sidebar.get() {
+            sidebar.widget.set_visible(!full && self.sidebar_button.is_active());
+        }
+    }
+
+    /// Save the single view's current frame, at full resolution, as a PNG
+    /// in Pictures/Lookout.
+    fn snapshot(self: &Rc<Self>) {
+        if self.mode.get() != Mode::Single {
+            self.status.set_label("Open a camera to take a snapshot");
+            return;
+        }
+        let frame = self.player.borrow().as_ref().and_then(|p| p.last_frame());
+        let Some(frame) = frame else {
+            self.status.set_label("No picture to save yet");
+            return;
+        };
+        let name = self
+            .current
+            .borrow()
+            .as_deref()
+            .and_then(|id| self.camera(id))
+            .map_or_else(|| APP_NAME.to_string(), |c| c.name);
+        let path = snapshot_path(&name);
+        let state = Rc::downgrade(self);
+        glib::spawn_future_local(async move {
+            let target = path.clone();
+            let saved = gio::spawn_blocking(move || -> anyhow::Result<()> {
+                let png = crate::video::encode_png(&frame)?;
+                if let Some(dir) = target.parent() {
+                    std::fs::create_dir_all(dir)?;
+                }
+                std::fs::write(&target, png)?;
+                Ok(())
+            })
+            .await;
+            let Some(state) = state.upgrade() else { return };
+            let shown = match glib::home_dir().to_str() {
+                Some(home) => path.display().to_string().replacen(home, "~", 1),
+                None => path.display().to_string(),
+            };
+            match saved {
+                Ok(Ok(())) => {
+                    eprintln!("lookout: snapshot saved to {}", path.display());
+                    state.status.set_label(&format!("Snapshot saved to {shown}"));
+                }
+                Ok(Err(err)) => {
+                    eprintln!("lookout: snapshot: {err:#}");
+                    state.status.set_label(&format!("Could not save the snapshot: {err:#}"));
+                }
+                Err(_) => state.status.set_label("Could not save the snapshot"),
+            }
+        });
+    }
+
     fn set_grid_button(&self, active: bool) {
         self.updating_grid_button.set(true);
         self.grid_button.set_active(active);
         self.updating_grid_button.set(false);
         // Main/sub only applies to the single view: tiles use substreams.
         self.main_stream.set_sensitive(!active);
+        self.snapshot_button.set_visible(!active);
     }
 
     fn show_grid(self: &Rc<Self>) {
@@ -1687,6 +1790,26 @@ fn connect_view_editing(state: &Rc<State>) {
     state.grid.add_controller(right_click);
 }
 
+/// Pictures/Lookout/<camera> <date> <time>.png
+fn snapshot_path(camera: &str) -> std::path::PathBuf {
+    let pictures = glib::user_special_dir(glib::UserDirectory::Pictures)
+        .unwrap_or_else(|| glib::home_dir().join("Pictures"));
+    let when = glib::DateTime::now_local()
+        .and_then(|now| now.format("%Y-%m-%d %H-%M-%S"))
+        .map_or_else(|_| "snapshot".to_string(), |s| s.to_string());
+    pictures.join("Lookout").join(format!("{} {when}.png", file_name_safe(camera)))
+}
+
+/// A camera name usable in a file name: no path separators or controls.
+fn file_name_safe(name: &str) -> String {
+    let safe: String =
+        name.chars().map(|c| if c == '/' || c == '\\' || c.is_control() { '-' } else { c }).collect();
+    match safe.trim().trim_start_matches('.') {
+        "" => APP_NAME.to_string(),
+        trimmed => trimmed.to_string(),
+    }
+}
+
 const APP_NAME: &str = "Lookout";
 
 /// Main / View / Help.
@@ -1705,6 +1828,7 @@ fn menu_model() -> gio::Menu {
     let layouts = gio::Menu::new();
     layouts.append(Some("_Grid"), Some("win.view-grid"));
     layouts.append(Some("_Single camera"), Some("win.view-single"));
+    layouts.append(Some("Save _snapshot"), Some("win.snapshot"));
     let grid_layouts = gio::Menu::new();
     for (value, label) in layout::LAYOUTS {
         let item = gio::MenuItem::new(Some(label), None);
@@ -1715,6 +1839,7 @@ fn menu_model() -> gio::Menu {
     view.append_section(None, &layouts);
     let stream = gio::Menu::new();
     stream.append(Some("_Camera list"), Some("win.show-sidebar"));
+    stream.append(Some("_Fullscreen"), Some("win.fullscreen"));
     stream.append(Some("_Main stream in single view"), Some("win.main-stream"));
     view.append_section(None, &stream);
     let themes = gio::Menu::new();
@@ -1750,6 +1875,19 @@ fn add_actions(state: &Rc<State>, app: &gtk::Application) {
         window.add_action(&action);
     };
     simple("add-camera", |s| s.add_manual(None));
+    simple("snapshot", |s| s.snapshot());
+    let fullscreen = gio::SimpleAction::new_stateful("fullscreen", None, &false.to_variant());
+    fullscreen.connect_activate({
+        let window = window.clone();
+        move |_, _| {
+            if window.is_fullscreen() {
+                window.unfullscreen();
+            } else {
+                window.fullscreen();
+            }
+        }
+    });
+    window.add_action(&fullscreen);
     simple("scan", |s| s.sidebar().scan());
     simple("reconnect", |s| s.reconnect_all());
     simple("view-grid", |s| s.show_grid());
@@ -1819,6 +1957,8 @@ fn add_actions(state: &Rc<State>, app: &gtk::Application) {
         ("win.grid-next-page", &["Page_Down"]),
         ("win.grid-previous-page", &["Page_Up"]),
         ("win.show-sidebar", &["<Control>b"]),
+        ("win.snapshot", &["<Control>s"]),
+        ("win.fullscreen", &["F11"]),
     ] {
         app.set_accels_for_action(action, keys);
     }
@@ -1919,6 +2059,18 @@ mod tests {
             username: "admin".into(),
             password: "pw".into(),
         }
+    }
+
+    #[test]
+    fn snapshot_names_are_safe_file_names() {
+        assert_eq!(file_name_safe("Front door"), "Front door");
+        assert_eq!(file_name_safe("a/b\\c"), "a-b-c");
+        assert_eq!(file_name_safe("../x"), "-x");
+        assert_eq!(file_name_safe(" .. "), "Lookout");
+        let path = snapshot_path("Back/Yard");
+        let name = path.file_name().unwrap().to_str().unwrap();
+        assert!(name.starts_with("Back-Yard 20") && name.ends_with(".png"), "{name}");
+        assert_eq!(path.parent().unwrap().file_name().unwrap(), "Lookout");
     }
 
     #[test]
