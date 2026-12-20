@@ -5,6 +5,7 @@ mod alerts;
 mod audio_controls;
 mod camera_dialog;
 mod connect;
+mod layout;
 mod ptz_panel;
 mod settings_window;
 mod sidebar;
@@ -31,6 +32,7 @@ use alerts::Alerts;
 use audio_controls::AudioControls;
 use camera_dialog::{Fields, Handle, Options};
 use connect::{ResolveError, StreamCache};
+use layout::GridLayout;
 use ptz_panel::PtzPanel;
 use sidebar::{Event, Sidebar};
 use theme::ThemeManager;
@@ -59,6 +61,15 @@ struct State {
     grid: gtk::Grid,
     tiles: RefCell<Vec<Tile>>,
     tiles_running: Cell<bool>,
+    /// The grid page shown (from 0), and how many there are.
+    grid_page: Cell<usize>,
+    grid_pages: Cell<usize>,
+    /// The cameras on the page, when the grid has more than one page.
+    paged: RefCell<Option<Vec<String>>>,
+    /// ‹ page › in the status bar, shown for a grid of several pages.
+    page_previous: gtk::Button,
+    page_label: gtk::Label,
+    page_next: gtk::Button,
     /// The camera last shown in single view.
     last_single: RefCell<Option<String>>,
     picture: gtk::Picture,
@@ -193,6 +204,22 @@ pub fn build_main_window(app: &gtk::Application, initial: Option<&str>) {
             .build(),
         tiles: RefCell::default(),
         tiles_running: Cell::new(false),
+        grid_page: Cell::new(settings.grid_page),
+        grid_pages: Cell::new(1),
+        paged: RefCell::default(),
+        page_previous: gtk::Button::builder()
+            .icon_name("go-previous-symbolic")
+            .tooltip_text("Previous page of cameras (Page Up)")
+            .css_classes(["lookout-pill"])
+            .visible(false)
+            .build(),
+        page_label: gtk::Label::builder().css_classes(["lookout-dim"]).visible(false).build(),
+        page_next: gtk::Button::builder()
+            .icon_name("go-next-symbolic")
+            .tooltip_text("Next page of cameras (Page Down)")
+            .css_classes(["lookout-pill"])
+            .visible(false)
+            .build(),
         last_single: RefCell::new(settings.camera.clone()),
         picture: gtk::Picture::builder().content_fit(gtk::ContentFit::Contain).build(),
         message: Message::new(),
@@ -281,6 +308,9 @@ pub fn build_main_window(app: &gtk::Application, initial: Option<&str>) {
     let status_bar = gtk::Box::builder().spacing(6).css_classes(["lookout-statusbar"]).build();
     status_bar.append(&state.sidebar_button);
     status_bar.append(&state.status);
+    status_bar.append(&state.page_previous);
+    status_bar.append(&state.page_label);
+    status_bar.append(&state.page_next);
     status_bar.append(&state.grid_button);
     status_bar.append(&state.main_stream);
     status_bar.append(&state.controls_button);
@@ -407,6 +437,22 @@ pub fn build_main_window(app: &gtk::Application, initial: Option<&str>) {
             let current = state.current.borrow().clone();
             if let Some(id) = current {
                 state.open(&id);
+            }
+        }
+    });
+    state.page_previous.connect_clicked({
+        let state = Rc::downgrade(&state);
+        move |_| {
+            if let Some(state) = state.upgrade() {
+                state.turn_page(-1);
+            }
+        }
+    });
+    state.page_next.connect_clicked({
+        let state = Rc::downgrade(&state);
+        move |_| {
+            if let Some(state) = state.upgrade() {
+                state.turn_page(1);
             }
         }
     });
@@ -571,12 +617,13 @@ impl State {
     fn update_connection(&self) {
         let config = self.config.borrow();
         let problems = self.problems.borrow();
-        let failing: Vec<String> = config
-            .cameras
-            .iter()
-            .filter_map(|c| problems.get(&c.id).map(|p| format!("{}: {p}", c.name)))
-            .collect();
-        let total = config.cameras.len();
+        // A grid of several pages watches only the cameras on its page.
+        let paged = self.paged.borrow();
+        let watched: Vec<&SavedCamera> =
+            config.cameras.iter().filter(|c| paged.as_ref().is_none_or(|ids| ids.contains(&c.id))).collect();
+        let failing: Vec<String> =
+            watched.iter().filter_map(|c| problems.get(&c.id).map(|p| format!("{}: {p}", c.name))).collect();
+        let total = watched.len();
         let label = &self.connection;
         label.remove_css_class("lookout-good");
         label.remove_css_class("lookout-bad");
@@ -624,6 +671,14 @@ impl State {
                 self.refresh_sidebar();
             }
             Event::Remove(id) => self.confirm_remove(&id),
+            Event::Move(id, before) => {
+                if self.config.borrow_mut().move_before(&id, before.as_deref()) {
+                    self.save_config();
+                    self.refresh_sidebar();
+                    // Tiles that keep their camera keep streaming.
+                    self.rebuild_grid(None);
+                }
+            }
             Event::Scanned(devices) => {
                 let changed = self.config.borrow_mut().update_from_discovery(&devices);
                 if changed {
@@ -770,10 +825,14 @@ impl State {
             return;
         }
         self.view.set_visible_child_name("grid");
-        self.status.set_label(&format!(
-            "{count} camera{} · substreams · double-click a camera to open it",
-            if count == 1 { "" } else { "s" }
-        ));
+        let total = self.config.borrow().cameras.len();
+        let shown = if count == total {
+            format!("{count} camera{}", if count == 1 { "" } else { "s" })
+        } else {
+            format!("{count} of {total} cameras")
+        };
+        self.status.set_label(&format!("{shown} · substreams · double-click a camera to open it"));
+        self.update_page_controls();
         if !self.tiles_running.replace(true) {
             for tile in self.tiles.borrow().iter() {
                 tile.start();
@@ -790,11 +849,43 @@ impl State {
         }
         self.mode.set(Mode::Single);
         self.set_grid_button(false);
+        self.update_page_controls();
         self.update_settings(|s| {
             s.view = "single".into();
             s.camera = Some(id.to_string());
         });
         self.open(id);
+    }
+
+    /// Go `step` pages forward (or back) in the grid, wrapping around.
+    fn turn_page(self: &Rc<Self>, step: isize) {
+        let pages = self.grid_pages.get();
+        if pages <= 1 || self.mode.get() != Mode::Grid {
+            return;
+        }
+        let page = (self.grid_page.get() as isize + step).rem_euclid(pages as isize) as usize;
+        self.grid_page.set(page);
+        self.rebuild_grid(None);
+    }
+
+    /// Change the grid layout ("auto", "1x2", ...).
+    fn set_grid_layout(self: &Rc<Self>, layout: &str) {
+        self.update_settings(|s| s.grid_layout = layout.to_string());
+        self.grid_page.set(0);
+        self.rebuild_grid(None);
+    }
+
+    fn update_page_controls(&self) {
+        let pages = self.grid_pages.get();
+        let visible = pages > 1 && self.mode.get() == Mode::Grid;
+        self.page_label.set_label(&format!("Page {} of {pages}", self.grid_page.get() + 1));
+        for widget in [
+            self.page_previous.upcast_ref::<gtk::Widget>(),
+            self.page_label.upcast_ref(),
+            self.page_next.upcast_ref(),
+        ] {
+            widget.set_visible(visible);
+        }
     }
 
     /// Lay the tiles out again after the camera list changed. Tiles whose
@@ -806,9 +897,24 @@ impl State {
         while let Some(child) = self.grid.first_child() {
             self.grid.remove(&child);
         }
-        let columns = grid_columns(cameras.len());
-        let mut tiles = Vec::with_capacity(cameras.len());
-        for (i, camera) in cameras.into_iter().enumerate() {
+        let layout = GridLayout::parse(&self.settings.borrow().grid_layout);
+        let page = layout.page(cameras.len(), self.grid_page.get());
+        self.grid_page.set(page.page);
+        self.grid_pages.set(page.pages);
+        self.update_settings(|s| s.grid_page = page.page);
+        let columns = page.columns;
+        // Cameras off the page are no longer watched: forget their problems.
+        let on_page: Vec<String> = cameras[page.cameras.clone()].iter().map(|c| c.id.clone()).collect();
+        // (Not set_problem(None), which also means the camera just played.)
+        for camera in &cameras {
+            if !on_page.contains(&camera.id) && self.problems.borrow_mut().remove(&camera.id).is_some() {
+                self.sidebar().set_problem(&camera.id, None);
+            }
+        }
+        *self.paged.borrow_mut() = (page.pages > 1).then_some(on_page);
+        let shown: Vec<SavedCamera> = cameras[page.cameras.clone()].to_vec();
+        let mut tiles = Vec::with_capacity(shown.len());
+        for (i, camera) in shown.into_iter().enumerate() {
             let reusable = old
                 .iter()
                 .position(|t| t.camera().same_connection(&camera) && Some(camera.id.as_str()) != restart);
@@ -831,6 +937,16 @@ impl State {
             self.grid.attach(&tile.widget, (i % columns) as i32, (i / columns) as i32, 1, 1);
             tiles.push(tile);
         }
+        // A fixed layout keeps its shape: empty slots stay empty.
+        if layout != GridLayout::Auto {
+            for i in tiles.len()..page.slots() {
+                let empty =
+                    gtk::Box::builder().css_classes(["lookout-tile"]).hexpand(true).vexpand(true).build();
+                self.grid.attach(&empty, (i % columns) as i32, (i / columns) as i32, 1, 1);
+            }
+        }
+        self.update_page_controls();
+        self.update_connection();
         drop(old); // Removed or changed cameras: dropping a tile stops it.
         *self.tiles.borrow_mut() = tiles;
         let cameras = self.config.borrow().cameras.clone();
@@ -1259,6 +1375,13 @@ fn menu_model() -> gio::Menu {
     let layouts = gio::Menu::new();
     layouts.append(Some("_Grid"), Some("win.view-grid"));
     layouts.append(Some("_Single camera"), Some("win.view-single"));
+    let grid_layouts = gio::Menu::new();
+    for (value, label) in layout::LAYOUTS {
+        let item = gio::MenuItem::new(Some(label), None);
+        item.set_action_and_target_value(Some("win.grid-layout"), Some(&value.to_variant()));
+        grid_layouts.append_item(&item);
+    }
+    layouts.append_submenu(Some("Grid _layout"), &grid_layouts);
     view.append_section(None, &layouts);
     let stream = gio::Menu::new();
     stream.append(Some("_Camera list"), Some("win.show-sidebar"));
@@ -1301,6 +1424,8 @@ fn add_actions(state: &Rc<State>, app: &gtk::Application) {
     simple("reconnect", |s| s.reconnect_all());
     simple("view-grid", |s| s.show_grid());
     simple("view-single", |s| s.grid_button.set_active(false));
+    simple("grid-next-page", |s| s.turn_page(1));
+    simple("grid-previous-page", |s| s.turn_page(-1));
     simple("about", |s| s.show_about());
 
     // The pill in the status bar and the menu item show the same state.
@@ -1331,6 +1456,23 @@ fn add_actions(state: &Rc<State>, app: &gtk::Application) {
     });
     window.add_action(&theme);
 
+    let grid_layout = gio::SimpleAction::new_stateful(
+        "grid-layout",
+        Some(glib::VariantTy::STRING),
+        &state.settings.borrow().grid_layout.to_variant(),
+    );
+    grid_layout.connect_activate({
+        let state = Rc::downgrade(state);
+        move |action, value| {
+            let (Some(state), Some(layout)) = (state.upgrade(), value.and_then(|v| v.get::<String>())) else {
+                return;
+            };
+            action.set_state(&layout.to_variant());
+            state.set_grid_layout(&layout);
+        }
+    });
+    window.add_action(&grid_layout);
+
     let quit = gio::SimpleAction::new("quit", None);
     quit.connect_activate({
         let window = window.clone();
@@ -1344,6 +1486,8 @@ fn add_actions(state: &Rc<State>, app: &gtk::Application) {
         ("win.reconnect", &["<Control><Shift>r"]),
         ("win.view-grid", &["<Control>1"]),
         ("win.view-single", &["<Control>2"]),
+        ("win.grid-next-page", &["Page_Down"]),
+        ("win.grid-previous-page", &["Page_Up"]),
         ("win.show-sidebar", &["<Control>b"]),
     ] {
         app.set_accels_for_action(action, keys);
@@ -1360,15 +1504,6 @@ fn load_css() {
             gtk::STYLE_PROVIDER_PRIORITY_APPLICATION,
         );
     }
-}
-
-/// Columns for a near-square grid: 1→1, 2→2, 4→2, 5→3, 9→3, 10→4.
-fn grid_columns(count: usize) -> usize {
-    let mut columns = 1;
-    while columns * columns < count {
-        columns += 1;
-    }
-    columns
 }
 
 /// Runs off the main thread. Returns the camera's streams when ONVIF
@@ -1454,12 +1589,6 @@ mod tests {
             username: "admin".into(),
             password: "pw".into(),
         }
-    }
-
-    #[test]
-    fn grid_is_near_square() {
-        let columns: Vec<usize> = [0, 1, 2, 3, 4, 5, 9, 10, 16].iter().map(|&n| grid_columns(n)).collect();
-        assert_eq!(columns, [1, 1, 2, 2, 2, 3, 3, 4, 4]);
     }
 
     #[test]

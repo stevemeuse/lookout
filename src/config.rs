@@ -72,6 +72,29 @@ impl Config {
         }
     }
 
+    /// Move camera `id` to just before camera `before`, or to the end when
+    /// `before` is None. Returns whether the order changed.
+    pub fn move_before(&mut self, id: &str, before: Option<&str>) -> bool {
+        if before == Some(id) {
+            return false;
+        }
+        let Some(from) = self.cameras.iter().position(|c| c.id == id) else { return false };
+        let old: Vec<String> = self.cameras.iter().map(|c| c.id.clone()).collect();
+        let camera = self.cameras.remove(from);
+        let to = match before {
+            Some(before) => match self.cameras.iter().position(|c| c.id == before) {
+                Some(index) => index,
+                None => {
+                    self.cameras.insert(from, camera);
+                    return false;
+                }
+            },
+            None => self.cameras.len(),
+        };
+        self.cameras.insert(to, camera);
+        self.cameras.iter().map(|c| c.id.as_str()).ne(old.iter().map(String::as_str))
+    }
+
     pub fn remove(&mut self, id: &str) -> Option<SavedCamera> {
         let index = self.cameras.iter().position(|c| c.id == id)?;
         Some(self.cameras.remove(index))
@@ -156,6 +179,28 @@ mod tests {
         std::fs::write(&path, "this is [not toml").unwrap();
         assert!(Config::load_from(&path).is_err());
         let _ = std::fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    #[test]
+    fn moves_cameras() {
+        let mut config = Config::default();
+        for id in ["a", "b", "c", "d"] {
+            config.upsert(camera(id, "192.0.2.1"));
+        }
+        let order = |c: &Config| c.cameras.iter().map(|c| c.id.as_str()).collect::<String>();
+        assert!(config.move_before("d", Some("a")));
+        assert_eq!(order(&config), "dabc");
+        assert!(config.move_before("d", Some("c"))); // Down the list.
+        assert_eq!(order(&config), "abdc");
+        assert!(config.move_before("a", None));
+        assert_eq!(order(&config), "bdca");
+        // Dropped where it already is, on itself, or with unknown ids.
+        assert!(!config.move_before("d", Some("c")));
+        assert!(!config.move_before("a", None));
+        assert!(!config.move_before("b", Some("b")));
+        assert!(!config.move_before("x", None));
+        assert!(!config.move_before("b", Some("x")));
+        assert_eq!(order(&config), "bdca");
     }
 
     #[test]

@@ -1,12 +1,12 @@
 //! Sidebar: saved cameras, and cameras found on the network that are not
 //! saved yet. It only displays; every action goes to the window as an `Event`.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
 
 use gtk::prelude::*;
-use gtk::{gio, glib};
+use gtk::{gdk, gio, glib};
 
 use crate::camera::SavedCamera;
 use crate::discovery::{self, DiscoveredDevice};
@@ -21,6 +21,9 @@ pub enum Event {
     /// Turn motion alerts on or off for a saved camera.
     SetAlerts(String, bool),
     Remove(String),
+    /// A saved camera was dragged to just before another (by id), or to the
+    /// end of the list (None).
+    Move(String, Option<String>),
     /// A network scan finished.
     Scanned(Vec<DiscoveredDevice>),
 }
@@ -99,6 +102,43 @@ impl Sidebar {
             problems: RefCell::default(),
             on_event: Box::new(on_event),
         });
+
+        // Drag a saved camera to reorder the list (and so the grid).
+        let drop = gtk::DropTarget::new(glib::Type::STRING, gdk::DragAction::MOVE);
+        drop.connect_motion({
+            let inner = Rc::downgrade(&inner);
+            move |_, _, y| {
+                if let Some(inner) = inner.upgrade() {
+                    inner.mark_drop(y);
+                }
+                gdk::DragAction::MOVE
+            }
+        });
+        drop.connect_leave({
+            let inner = Rc::downgrade(&inner);
+            move |_| {
+                if let Some(inner) = inner.upgrade() {
+                    inner.clear_drop_marks();
+                }
+            }
+        });
+        drop.connect_drop({
+            let inner = Rc::downgrade(&inner);
+            move |_, value, _, y| {
+                let (Some(inner), Ok(id)) = (inner.upgrade(), value.get::<String>()) else { return false };
+                inner.clear_drop_marks();
+                let Some(before) = inner.drop_before(y) else { return false };
+                // After the drop is done: handling the move rebuilds the rows.
+                let weak = Rc::downgrade(&inner);
+                glib::idle_add_local_once(move || {
+                    if let Some(inner) = weak.upgrade() {
+                        (inner.on_event)(Event::Move(id, before));
+                    }
+                });
+                true
+            }
+        });
+        inner.saved_list.add_controller(drop);
 
         // Read what was clicked, release the borrow, then report it: the
         // handler may call back into the sidebar.
@@ -282,8 +322,80 @@ impl Sidebar {
         let content = gtk::Box::new(gtk::Orientation::Horizontal, 6);
         content.append(&labels);
         content.append(&menu_button);
-        gtk::ListBoxRow::builder().child(&content).build()
+        let row = gtk::ListBoxRow::builder().child(&content).tooltip_text("Drag to reorder").build();
+        row.add_controller(drag_source(&camera.id));
+        row
     }
+}
+
+impl Inner {
+    /// Where a drop at `y` (in the saved list) puts the camera: before the
+    /// camera with this id, or at the end (None). None if not over the list.
+    fn drop_before(&self, y: f64) -> Option<Option<String>> {
+        let (index, below) = self.drop_slot(y)?;
+        let saved = self.saved.borrow();
+        let index = if below { index + 1 } else { index };
+        Some(saved.get(index).map(|c| c.id.clone()))
+    }
+
+    /// The row under `y` and whether `y` is in its lower half. Past the last
+    /// row: below the last row.
+    fn drop_slot(&self, y: f64) -> Option<(usize, bool)> {
+        let list = &self.saved_list;
+        let row = list.row_at_y(y as i32).or_else(|| {
+            let count = self.saved.borrow().len();
+            (count > 0).then(|| list.row_at_index(count as i32 - 1)).flatten()
+        })?;
+        let bounds = row.compute_bounds(list)?;
+        let below = y as f32 > bounds.y() + bounds.height() / 2.0;
+        Some((usize::try_from(row.index()).ok()?, below))
+    }
+
+    /// Show a line where a drop at `y` would put the camera.
+    fn mark_drop(&self, y: f64) {
+        self.clear_drop_marks();
+        if let Some((index, below)) = self.drop_slot(y) {
+            if let Some(row) = self.saved_list.row_at_index(index as i32) {
+                row.add_css_class(if below { "lookout-drop-below" } else { "lookout-drop-above" });
+            }
+        }
+    }
+
+    fn clear_drop_marks(&self) {
+        let mut child = self.saved_list.first_child();
+        while let Some(row) = child {
+            row.remove_css_class("lookout-drop-above");
+            row.remove_css_class("lookout-drop-below");
+            child = row.next_sibling();
+        }
+    }
+}
+
+/// Lets a saved camera's row be dragged; the drag carries the camera id.
+fn drag_source(id: &str) -> gtk::DragSource {
+    let source = gtk::DragSource::builder().actions(gdk::DragAction::MOVE).build();
+    // Where the row was grabbed, so the drag image stays under the pointer.
+    let grabbed = Rc::new(Cell::new((0.0, 0.0)));
+    source.connect_prepare({
+        let (id, grabbed) = (id.to_string(), grabbed.clone());
+        move |_, x, y| {
+            grabbed.set((x, y));
+            Some(gdk::ContentProvider::for_value(&id.to_value()))
+        }
+    });
+    source.connect_drag_begin(move |source, _| {
+        if let Some(row) = source.widget() {
+            let (x, y) = grabbed.get();
+            source.set_icon(Some(&gtk::WidgetPaintable::new(Some(&row))), x as i32, y as i32);
+            row.add_css_class("lookout-dragging");
+        }
+    });
+    source.connect_drag_end(|source, _, _| {
+        if let Some(row) = source.widget() {
+            row.remove_css_class("lookout-dragging");
+        }
+    });
+    source
 }
 
 fn found_row(device: &DiscoveredDevice) -> gtk::ListBoxRow {

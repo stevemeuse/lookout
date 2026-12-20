@@ -19,9 +19,13 @@ CC BY), not real feeds. Authors and licences: [screenshot credits](docs/screensh
 
 - **Discovery**: finds ONVIF cameras on the local network (WS-Discovery) and
   keeps following them when their IP address changes.
-- **Live view**: one camera, or a grid of up to 3×3. Grid tiles play the
-  substream and single view plays the main stream. Tiles reconnect on their
-  own.
+- **Live view**: one camera, or a grid. **View ▸ Grid layout** picks
+  Automatic (every camera, as square as possible) or a fixed 1×2, 1×3, 2×2,
+  3×3, 3×4 or 4×4 (rows × columns). With more cameras than slots, the grid
+  shows a page at a time: ‹ › in the status bar or Page Up / Page Down, and
+  only the cameras on the page stream. The grid follows the order of the
+  camera list: drag cameras in the list to reorder it. Grid tiles play the substream and
+  single view plays the main stream. Tiles reconnect on their own.
 - **Hardware decoding**: H.264 and H.265 on the GPU, picked automatically:
   - NVIDIA: NVDEC (the proprietary driver's CUDA video decoder).
   - Intel and AMD: VA-API, through the Mesa or Intel media driver (tested on
@@ -126,6 +130,7 @@ lookout rtsp://192.0.2.10:554/stream1    # any stream URI, played as given
 | --- | --- |
 | Ctrl+1 / Ctrl+2 | Grid / single camera |
 | Escape | Back to the grid |
+| Page Up / Page Down | Previous / next page of the grid (fixed layouts) |
 | Ctrl+B | Show or hide the camera list |
 | Ctrl+N | Add a camera |
 | Ctrl+Shift+R | Reconnect |

@@ -165,6 +165,10 @@ button.lookout-pill:disabled, button.lookout-pill:checked:disabled {{
 }}
 
 /* ---- Sidebar ---- */
+/* Reordering: the row being dragged fades; a line shows where it will go. */
+.lookout-sidebar row.lookout-dragging {{ opacity: 0.4; }}
+.lookout-sidebar row.lookout-drop-above {{ box-shadow: inset 0 2px {REFLECTED_COLOR}; }}
+.lookout-sidebar row.lookout-drop-below {{ box-shadow: inset 0 -2px {REFLECTED_COLOR}; }}
 .lookout-sidebar list {{ background-color: transparent; color: {TEXT_COLOR}; }}
 .lookout-sidebar row {{
     border-radius: 6px;

@@ -30,6 +30,10 @@ pub struct Settings {
     pub main_stream: bool,
     /// The pan/tilt/zoom/focus panel is shown.
     pub show_controls: bool,
+    /// Grid layout: "auto" (all cameras) or "<rows>x<columns>", e.g. "2x2".
+    pub grid_layout: String,
+    /// The grid page shown, from 0 (fixed layouts with more cameras than slots).
+    pub grid_page: usize,
     /// Volume of a camera's microphone when listening (1.0 = as sent).
     pub listen_volume: f64,
     /// Volume of the computer's microphone when talking (1.0 = as recorded).
@@ -49,6 +53,8 @@ impl Default for Settings {
             camera: None,
             main_stream: true,
             show_controls: true,
+            grid_layout: "auto".into(),
+            grid_page: 0,
             listen_volume: 1.0,
             talk_volume: 1.0,
         }
