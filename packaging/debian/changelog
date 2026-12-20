@@ -1,3 +1,10 @@
+lookout (0.2.5-1) noble; urgency=medium
+
+  * Grid layouts: Automatic, 1x2, 1x3, 2x2, 3x3, 3x4, 4x4, with pages.
+  * Drag cameras in the camera list to reorder it (and the grid).
+
+ -- Steve Meuse <18747184+stevemeuse@users.noreply.github.com>  Sun, 20 Dec 2026 19:00:00 +0000
+
 lookout (0.2.4-1) noble; urgency=medium
 
   * Help menu: no empty gap below About.

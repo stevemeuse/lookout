@@ -31,6 +31,16 @@
   </provides>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="0.2.5" date="2026-12-20">
+      <description>
+        <p>Grid layouts and camera order.</p>
+        <ul>
+          <li>View, Grid layout: Automatic, or a fixed 1×2, 1×3, 2×2, 3×3, 3×4 or 4×4</li>
+          <li>With more cameras than the layout holds, the grid shows a page at a time, and only the cameras on the page stream</li>
+          <li>Drag cameras in the camera list to change their order, which the grid follows</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.2.4" date="2026-12-20">
       <description>
         <p>Fixed an empty gap below About in the Help menu.</p>

@@ -1,3 +1,13 @@
+## What's new in 0.2.5
+
+- **Grid layouts**: View ▸ Grid layout picks Automatic (every camera, as
+  before) or a fixed 1×2, 1×3, 2×2, 3×3, 3×4 or 4×4 (rows × columns).
+- **Pages**: with more cameras than the layout holds, the grid shows a page at
+  a time. Turn pages with the arrows in the status bar or Page Up / Page Down.
+  Only the cameras on the page stream, which saves bandwidth.
+- **Camera order**: drag cameras in the camera list to reorder them. The grid
+  follows the list, so the cameras at the top fill the first page.
+
 ## What's new in 0.2.4
 
 - **Fixed** an empty gap below "About Lookout" in the Help menu, seen with
