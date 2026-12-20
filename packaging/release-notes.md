@@ -17,7 +17,8 @@ sudo dnf install ./lookout-*.x86_64.rpm
 ```
 
 Fedora's own GStreamer plugins decode H.264 with OpenH264. For H.265
-cameras, install `gstreamer1-plugin-libav` from RPM Fusion.
+cameras, install `gstreamer1-plugin-libav` from RPM Fusion; for hardware
+decoding on AMD, RPM Fusion's `mesa-va-drivers-freeworld`.
 
 **Arch Linux and derivatives:**
 

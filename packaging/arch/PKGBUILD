@@ -10,7 +10,8 @@ depends=('gtk4' 'glib2' 'pango' 'graphene' 'gstreamer' 'gst-plugins-base-libs'
          'gst-plugins-base' 'gst-plugins-good' 'gst-plugins-bad' 'libsecret'
          'openssl' 'gcc-libs' 'glibc')
 makedepends=('cargo')
-optdepends=('gst-libav: software decoding without an NVIDIA GPU'
+optdepends=('gst-libav: software decoding without a supported GPU'
+            'intel-media-driver: hardware decoding on Intel GPUs (VA-API; AMD is covered by mesa)'
             'gnome-keyring: a Secret Service provider for camera passwords')
 options=('!lto' '!debug')
 source=("$pkgname-$pkgver.tar.gz::$url/archive/refs/tags/v$pkgver.tar.gz")

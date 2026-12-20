@@ -32,6 +32,10 @@ Requires:       gstreamer1-plugins-bad-free
 # adds H.265 as well.
 Recommends:     gstreamer1-plugin-openh264
 Recommends:     gstreamer1-plugin-libav
+# VA-API hardware decoding on Intel GPUs. AMD's VA driver is part of
+# mesa-dri-drivers, but Fedora builds it without H.264/H.265: RPM Fusion's
+# mesa-va-drivers-freeworld adds them.
+Recommends:     libva-intel-media-driver
 
 %description
 Lookout is a Linux desktop client for IP cameras: ONVIF discovery, live view

@@ -62,8 +62,11 @@ Packages for Debian/Ubuntu/Mint, Fedora and Arch are on the
 | Fedora | `lookout-<version>-1.fc<N>.x86_64.rpm` | `sudo dnf install ./lookout-*.x86_64.rpm` |
 | Arch and derivatives | `lookout-<version>-1-x86_64.pkg.tar.zst` | `sudo pacman -U lookout-*.pkg.tar.zst` |
 
-The packages pull in the GStreamer plugins Lookout needs. On Fedora, H.265
-cameras need `gstreamer1-plugin-libav` from RPM Fusion.
+The packages pull in the GStreamer plugins Lookout needs, and recommend a
+VA-API driver for hardware decoding on Intel and AMD GPUs. On Fedora, H.265
+cameras need `gstreamer1-plugin-libav` from RPM Fusion, and hardware decoding
+on AMD needs RPM Fusion's `mesa-va-drivers-freeworld` (Fedora's Mesa leaves
+out H.264/H.265).
 
 ## Building from source
 

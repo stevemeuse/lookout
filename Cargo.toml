@@ -48,8 +48,9 @@ view of one camera or a grid of up to nine with hardware decoding on NVIDIA \
 GPUs, motion alerts, camera settings and pan/tilt/zoom for Reolink cameras."""
 # rtspsrc is in -good; h264parse/h265parse and NVDEC (nvcodec) are in -bad.
 depends = "$auto, gstreamer1.0-plugins-base, gstreamer1.0-plugins-good, gstreamer1.0-plugins-bad"
-# Software decoding when there is no NVIDIA GPU.
-recommends = "gstreamer1.0-libav"
+# Software decoding, and a VA-API driver for Intel/AMD hardware decoding
+# (va-driver is provided by mesa-va-drivers, intel-media-va-driver, ...).
+recommends = "gstreamer1.0-libav, va-driver-all | va-driver"
 suggests = "gnome-keyring"
 changelog = "packaging/debian/changelog"
 assets = [
