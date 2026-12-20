@@ -31,6 +31,16 @@
   </provides>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="0.2.3" date="2026-12-20">
+      <description>
+        <p>Listen and talk.</p>
+        <ul>
+          <li>Listen plays a camera's microphone in single view</li>
+          <li>Hold Talk to speak through the camera's speaker, on cameras with an ONVIF audio back-channel such as the Reolink Video Doorbell</li>
+          <li>Listen and talk volumes in a menu next to them</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.2.2" date="2026-12-20">
       <description>
         <ul>

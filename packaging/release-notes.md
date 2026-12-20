@@ -1,3 +1,13 @@
+## What's new in 0.2.3
+
+- **Listen**: in single view, plays the camera's microphone.
+- **Talk**: hold it to speak through the camera's speaker, on cameras with an
+  ONVIF audio back-channel (tested on the Reolink Video Doorbell). Listening
+  pauses while you talk, so the camera does not echo you back. The first press
+  connects (about a tenth of a second); if another app is using the camera's
+  talk channel, the status line says so and the video keeps playing.
+- Listen and talk volumes are in the speaker menu next to them.
+
 ## What's new in 0.2.2
 
 - **Fixed red video on Intel graphics.** GTK 4.14 showed hardware-decoded

@@ -4,7 +4,7 @@
 %global debug_package %{nil}
 
 Name:           lookout
-Version:        0.2.2
+Version:        0.2.3
 Release:        1%{?dist}
 Summary:        Live view, motion alerts and settings for IP cameras
 License:        MIT
@@ -67,6 +67,9 @@ appstream-util validate-relax --nonet %{buildroot}%{_metainfodir}/io.github.stev
 %{_datadir}/icons/hicolor/scalable/apps/io.github.stevemeuse.Lookout.svg
 
 %changelog
+* Sun Dec 20 2026 Steve Meuse <18747184+stevemeuse@users.noreply.github.com> - 0.2.3-1
+- Listen to a camera's microphone and talk through its speaker in single view
+
 * Sun Dec 20 2026 Steve Meuse <18747184+stevemeuse@users.noreply.github.com> - 0.2.2-1
 - Fix red video on Intel graphics: DMA-BUF is off by default (LOOKOUT_DMABUF=1)
 - LOOKOUT_HWDEC_H264 and LOOKOUT_HWDEC_H265 choose the decoder per codec
