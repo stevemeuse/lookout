@@ -12,6 +12,7 @@ mod sidebar;
 mod style;
 mod theme;
 mod tile;
+mod view_dialog;
 
 use std::cell::{Cell, OnceCell, RefCell};
 use std::collections::HashMap;
@@ -64,6 +65,8 @@ struct State {
     /// The grid page shown (from 0), and how many there are.
     grid_page: Cell<usize>,
     grid_pages: Cell<usize>,
+    /// Columns of the grid as laid out, to find the slot under the pointer.
+    grid_columns: Cell<usize>,
     /// The cameras on the page, when the grid has more than one page.
     paged: RefCell<Option<Vec<String>>>,
     /// ‹ page › in the status bar, shown for a grid of several pages.
@@ -206,6 +209,7 @@ pub fn build_main_window(app: &gtk::Application, initial: Option<&str>) {
         tiles_running: Cell::new(false),
         grid_page: Cell::new(settings.grid_page),
         grid_pages: Cell::new(1),
+        grid_columns: Cell::new(1),
         paged: RefCell::default(),
         page_previous: gtk::Button::builder()
             .icon_name("go-previous-symbolic")
@@ -298,6 +302,7 @@ pub fn build_main_window(app: &gtk::Application, initial: Option<&str>) {
     state.view.add_named(&video, Some("video"));
     state.view.add_named(&state.message.widget, Some("message"));
     state.view.add_named(&state.grid, Some("grid"));
+    connect_view_editing(&state);
     load_css();
 
     let theme = ThemeManager::new();
@@ -523,7 +528,12 @@ pub fn build_main_window(app: &gtk::Application, initial: Option<&str>) {
         let settings = state.settings.borrow();
         (settings.view == "single").then(|| settings.camera.clone()).flatten()
     };
+    let saved_view = state.settings.borrow().grid_view.clone();
+    if saved_view.is_some_and(|id| state.config.borrow().view(&id).is_none()) {
+        state.update_settings(|s| s.grid_view = None);
+    }
     state.rebuild_grid(None);
+    state.sync_layout_action();
     if let Some(problem) = config_problem {
         state.show(Look::Error, "Could not read the saved cameras", &problem);
     } else {
@@ -551,6 +561,8 @@ impl State {
     }
 
     fn refresh_sidebar(&self) {
+        let active = self.settings.borrow().grid_view.clone();
+        self.sidebar().set_views(&self.config.borrow().views, active.as_deref());
         self.sidebar().set_cameras(&self.config.borrow().cameras, &self.discovered.borrow());
         self.sidebar().select(self.current.borrow().as_deref());
     }
@@ -671,6 +683,38 @@ impl State {
                 self.refresh_sidebar();
             }
             Event::Remove(id) => self.confirm_remove(&id),
+            Event::ShowView(id) => self.show_view(id),
+            Event::NewView => {
+                let state = self.clone();
+                view_dialog::show(self.window(), "New view", "Create", "", "2x2", move |name, size| {
+                    let id = state.config.borrow_mut().add_view(&name, &size);
+                    state.save_config();
+                    state.show_view(Some(id));
+                });
+            }
+            Event::EditView(id) => {
+                let Some(view) = self.config.borrow().view(&id).cloned() else { return };
+                let state = self.clone();
+                view_dialog::show(
+                    self.window(),
+                    "View",
+                    "Save",
+                    &view.name,
+                    &view.layout,
+                    move |name, size| {
+                        let slots = GridLayout::parse(&size).page(0, 0).slots();
+                        if let Some(view) = state.config.borrow_mut().view_mut(&id) {
+                            view.name = name;
+                            view.set_layout(&size, slots);
+                        }
+                        state.save_config();
+                        state.refresh_sidebar();
+                        state.rebuild_grid(None);
+                        state.sync_layout_action();
+                    },
+                );
+            }
+            Event::DeleteView(id) => self.confirm_delete_view(&id),
             Event::Move(id, before) => {
                 if self.config.borrow_mut().move_before(&id, before.as_deref()) {
                     self.save_config();
@@ -811,11 +855,34 @@ impl State {
 
     fn show_grid(self: &Rc<Self>) {
         self.begin_connection(None); // Stops the single view's stream.
-        self.window().set_title(Some(APP_NAME));
+        let custom = self.active_view();
+        match &custom {
+            Some(view) => self.window().set_title(Some(&format!("{} — {APP_NAME}", view.name))),
+            None => self.window().set_title(Some(APP_NAME)),
+        }
         self.mode.set(Mode::Grid);
         self.set_grid_button(true);
         self.update_settings(|s| s.view = "grid".into());
         let count = self.tiles.borrow().len();
+        if let Some(view) = custom {
+            self.view.set_visible_child_name("grid");
+            let hint = if count == 0 {
+                "drag cameras from the camera list into the grid".to_string()
+            } else {
+                format!(
+                    "{count} camera{} · substreams · drag cameras in to change it",
+                    if count == 1 { "" } else { "s" }
+                )
+            };
+            self.status.set_label(&format!("{} · {hint}", view.name));
+            self.update_page_controls();
+            if !self.tiles_running.replace(true) {
+                for tile in self.tiles.borrow().iter() {
+                    tile.start();
+                }
+            }
+            return;
+        }
         if count == 0 {
             self.show(
                 Look::Info,
@@ -868,11 +935,107 @@ impl State {
         self.rebuild_grid(None);
     }
 
-    /// Change the grid layout ("auto", "1x2", ...).
+    /// Change the grid layout ("auto", "1x2", ...): of the custom view
+    /// shown, else of the all-cameras grid.
     fn set_grid_layout(self: &Rc<Self>, layout: &str) {
+        if let Some(view) = self.active_view() {
+            if layout != "auto" {
+                let slots = GridLayout::parse(layout).page(0, 0).slots();
+                if let Some(view) = self.config.borrow_mut().view_mut(&view.id) {
+                    view.set_layout(layout, slots);
+                }
+                self.save_config();
+                self.refresh_sidebar();
+                self.rebuild_grid(None);
+            }
+            self.sync_layout_action();
+            return;
+        }
         self.update_settings(|s| s.grid_layout = layout.to_string());
         self.grid_page.set(0);
         self.rebuild_grid(None);
+    }
+
+    /// The custom view shown in the grid, if any.
+    fn active_view(&self) -> Option<crate::config::View> {
+        let id = self.settings.borrow().grid_view.clone()?;
+        self.config.borrow().view(&id).cloned()
+    }
+
+    /// Show a custom view in the grid (None: all cameras).
+    fn show_view(self: &Rc<Self>, id: Option<String>) {
+        self.update_settings(|s| s.grid_view = id);
+        self.refresh_sidebar();
+        self.rebuild_grid(None);
+        self.sync_layout_action();
+        if self.mode.get() != Mode::Grid {
+            self.show_grid();
+        }
+    }
+
+    /// View ▸ Grid layout shows the layout of what the grid shows.
+    fn sync_layout_action(&self) {
+        let layout = match self.active_view() {
+            Some(view) => view.layout,
+            None => self.settings.borrow().grid_layout.clone(),
+        };
+        if let Some(action) = self.window().lookup_action("grid-layout") {
+            action.change_state(&layout.to_variant());
+        }
+    }
+
+    /// Change the custom view shown, then lay the grid out again.
+    fn edit_view(self: &Rc<Self>, change: impl FnOnce(&mut crate::config::View)) {
+        let Some(id) = self.settings.borrow().grid_view.clone() else { return };
+        match self.config.borrow_mut().view_mut(&id) {
+            Some(view) => change(view),
+            None => return,
+        }
+        self.save_config();
+        self.refresh_sidebar();
+        self.rebuild_grid(None);
+    }
+
+    fn confirm_delete_view(self: &Rc<Self>, id: &str) {
+        let Some(view) = self.config.borrow().view(id).cloned() else { return };
+        let dialog = gtk::AlertDialog::builder()
+            .modal(true)
+            .message(format!("Delete the view {}?", view.name))
+            .detail("Its cameras stay saved.")
+            .buttons(["Cancel", "Delete"])
+            .cancel_button(0)
+            .default_button(0)
+            .build();
+        let state = self.clone();
+        dialog.choose(Some(self.window()), None::<&gio::Cancellable>, move |choice| {
+            if choice != Ok(1) || !state.config.borrow_mut().remove_view(&view.id) {
+                return;
+            }
+            state.save_config();
+            if state.settings.borrow().grid_view.as_deref() == Some(view.id.as_str()) {
+                state.show_view(None);
+            } else {
+                state.refresh_sidebar();
+            }
+        });
+    }
+
+    /// The grid slot under (x, y) in the grid, and the widget filling it.
+    fn slot_at(&self, x: f64, y: f64) -> Option<(usize, gtk::Widget)> {
+        let mut widget = self.grid.pick(x, y, gtk::PickFlags::DEFAULT)?;
+        while widget.parent().as_ref() != Some(self.grid.upcast_ref()) {
+            widget = widget.parent()?;
+        }
+        let (column, row, _, _) = self.grid.query_child(&widget);
+        Some((row as usize * self.grid_columns.get() + column as usize, widget))
+    }
+
+    fn clear_slot_marks(&self) {
+        let mut child = self.grid.first_child();
+        while let Some(widget) = child {
+            widget.remove_css_class("lookout-drop-slot");
+            child = widget.next_sibling();
+        }
     }
 
     fn update_page_controls(&self) {
@@ -897,24 +1060,53 @@ impl State {
         while let Some(child) = self.grid.first_child() {
             self.grid.remove(&child);
         }
-        let layout = GridLayout::parse(&self.settings.borrow().grid_layout);
-        let page = layout.page(cameras.len(), self.grid_page.get());
-        self.grid_page.set(page.page);
+        let custom = self.active_view();
+        // What each slot shows; None is an empty slot.
+        let (layout, page, slots): (GridLayout, layout::Page, Vec<Option<SavedCamera>>) = match &custom {
+            Some(view) => {
+                let layout = match GridLayout::parse(&view.layout) {
+                    GridLayout::Auto => GridLayout::parse("2x2"),
+                    fixed => fixed,
+                };
+                let page = layout.page(0, 0);
+                let slots = (0..page.slots())
+                    .map(|i| view.camera_at(i).and_then(|id| cameras.iter().find(|c| c.id == id).cloned()))
+                    .collect();
+                (layout, page, slots)
+            }
+            None => {
+                let layout = GridLayout::parse(&self.settings.borrow().grid_layout);
+                let page = layout.page(cameras.len(), self.grid_page.get());
+                self.grid_page.set(page.page);
+                self.update_settings(|s| s.grid_page = page.page);
+                let slots = cameras[page.cameras.clone()].iter().cloned().map(Some).collect();
+                (layout, page, slots)
+            }
+        };
         self.grid_pages.set(page.pages);
-        self.update_settings(|s| s.grid_page = page.page);
         let columns = page.columns;
+        self.grid_columns.set(columns);
         // Cameras off the page are no longer watched: forget their problems.
-        let on_page: Vec<String> = cameras[page.cameras.clone()].iter().map(|c| c.id.clone()).collect();
+        let on_page: Vec<String> = slots.iter().flatten().map(|c| c.id.clone()).collect();
         // (Not set_problem(None), which also means the camera just played.)
         for camera in &cameras {
             if !on_page.contains(&camera.id) && self.problems.borrow_mut().remove(&camera.id).is_some() {
                 self.sidebar().set_problem(&camera.id, None);
             }
         }
-        *self.paged.borrow_mut() = (page.pages > 1).then_some(on_page);
-        let shown: Vec<SavedCamera> = cameras[page.cameras.clone()].to_vec();
-        let mut tiles = Vec::with_capacity(shown.len());
-        for (i, camera) in shown.into_iter().enumerate() {
+        *self.paged.borrow_mut() = (page.pages > 1 || custom.is_some()).then_some(on_page);
+        let mut tiles = Vec::with_capacity(slots.len());
+        for (i, camera) in slots.into_iter().enumerate() {
+            let Some(camera) = camera else {
+                self.grid.attach(
+                    &empty_slot(custom.is_some()),
+                    (i % columns) as i32,
+                    (i / columns) as i32,
+                    1,
+                    1,
+                );
+                continue;
+            };
             let reusable = old
                 .iter()
                 .position(|t| t.camera().same_connection(&camera) && Some(camera.id.as_str()) != restart);
@@ -938,11 +1130,9 @@ impl State {
             tiles.push(tile);
         }
         // A fixed layout keeps its shape: empty slots stay empty.
-        if layout != GridLayout::Auto {
+        if layout != GridLayout::Auto && custom.is_none() {
             for i in tiles.len()..page.slots() {
-                let empty =
-                    gtk::Box::builder().css_classes(["lookout-tile"]).hexpand(true).vexpand(true).build();
-                self.grid.attach(&empty, (i % columns) as i32, (i / columns) as i32, 1, 1);
+                self.grid.attach(&empty_slot(false), (i % columns) as i32, (i / columns) as i32, 1, 1);
             }
         }
         self.update_page_controls();
@@ -1355,6 +1545,145 @@ impl State {
         }
         self.rebuild_grid(None);
     }
+}
+
+/// What a tile dragged out of a custom view carries: its slot.
+const SLOT_DRAG: &str = "lookout-slot:";
+
+/// An empty grid slot; in a custom view it asks for a camera.
+fn empty_slot(custom: bool) -> gtk::Widget {
+    let slot = gtk::Box::builder().css_classes(["lookout-tile"]).hexpand(true).vexpand(true).build();
+    if custom {
+        slot.append(
+            &gtk::Label::builder()
+                .label("Drag a camera here")
+                .hexpand(true)
+                .vexpand(true)
+                .css_classes(["lookout-dim"])
+                .build(),
+        );
+    }
+    slot.upcast()
+}
+
+/// Custom views are filled by dragging: cameras from the sidebar onto a
+/// slot, or a tile onto another slot (they swap). Right-click a tile to take
+/// it out of the view.
+fn connect_view_editing(state: &Rc<State>) {
+    let drop = gtk::DropTarget::new(glib::Type::STRING, gdk::DragAction::MOVE);
+    drop.connect_motion({
+        let state = Rc::downgrade(state);
+        move |_, x, y| {
+            let Some(state) = state.upgrade() else { return gdk::DragAction::empty() };
+            state.clear_slot_marks();
+            if state.active_view().is_none() {
+                return gdk::DragAction::empty();
+            }
+            match state.slot_at(x, y) {
+                Some((_, widget)) => {
+                    widget.add_css_class("lookout-drop-slot");
+                    gdk::DragAction::MOVE
+                }
+                None => gdk::DragAction::empty(),
+            }
+        }
+    });
+    drop.connect_leave({
+        let state = Rc::downgrade(state);
+        move |_| {
+            if let Some(state) = state.upgrade() {
+                state.clear_slot_marks();
+            }
+        }
+    });
+    drop.connect_drop({
+        let state = Rc::downgrade(state);
+        move |_, value, x, y| {
+            let (Some(state), Ok(text)) = (state.upgrade(), value.get::<String>()) else { return false };
+            state.clear_slot_marks();
+            let Some((slot, _)) = state.slot_at(x, y).filter(|_| state.active_view().is_some()) else {
+                return false;
+            };
+            // After the drop is done: laying the grid out removes its widgets.
+            let weak = Rc::downgrade(&state);
+            glib::idle_add_local_once(move || {
+                let Some(state) = weak.upgrade() else { return };
+                match text.strip_prefix(SLOT_DRAG).and_then(|from| from.parse::<usize>().ok()) {
+                    Some(from) => state.edit_view(|view| view.swap(from, slot)),
+                    None if state.camera(&text).is_some() => state.edit_view(|view| view.place(slot, &text)),
+                    None => {}
+                }
+            });
+            true
+        }
+    });
+    state.grid.add_controller(drop);
+
+    let drag = gtk::DragSource::builder().actions(gdk::DragAction::MOVE).build();
+    let dragged: Rc<RefCell<Option<gtk::Widget>>> = Rc::default();
+    drag.connect_prepare({
+        let (state, dragged) = (Rc::downgrade(state), dragged.clone());
+        move |source, x, y| {
+            let state = state.upgrade()?;
+            let view = state.active_view()?;
+            let (slot, widget) = state.slot_at(x, y)?;
+            view.camera_at(slot)?;
+            let bounds = widget.compute_bounds(&state.grid)?;
+            source.set_icon(
+                Some(&gtk::WidgetPaintable::new(Some(&widget))),
+                (x - bounds.x() as f64) as i32,
+                (y - bounds.y() as f64) as i32,
+            );
+            widget.add_css_class("lookout-dragging");
+            *dragged.borrow_mut() = Some(widget);
+            Some(gdk::ContentProvider::for_value(&format!("{SLOT_DRAG}{slot}").to_value()))
+        }
+    });
+    drag.connect_drag_end(move |_, _, _| {
+        if let Some(widget) = dragged.borrow_mut().take() {
+            widget.remove_css_class("lookout-dragging");
+        }
+    });
+    state.grid.add_controller(drag);
+
+    let right_click = gtk::GestureClick::builder().button(gdk::BUTTON_SECONDARY).build();
+    right_click.connect_pressed({
+        let state = Rc::downgrade(state);
+        move |_, _, x, y| {
+            let Some(state) = state.upgrade() else { return };
+            let Some(view) = state.active_view() else { return };
+            let Some((slot, _)) = state.slot_at(x, y) else { return };
+            if view.camera_at(slot).is_none() {
+                return;
+            }
+            let remove = gtk::Button::builder().label("Remove from view").css_classes(["flat"]).build();
+            let popover = gtk::Popover::builder()
+                .child(&remove)
+                .has_arrow(true)
+                .pointing_to(&gdk::Rectangle::new(x as i32, y as i32, 1, 1))
+                .build();
+            popover.set_parent(&state.grid);
+            popover.connect_closed(|popover| {
+                // Unparent after the close animation's signal handlers ran.
+                let popover = popover.clone();
+                glib::idle_add_local_once(move || popover.unparent());
+            });
+            remove.connect_clicked({
+                let (state, popover) = (Rc::downgrade(&state), popover.clone());
+                move |_| {
+                    popover.popdown();
+                    let weak = state.clone();
+                    glib::idle_add_local_once(move || {
+                        if let Some(state) = weak.upgrade() {
+                            state.edit_view(|view| view.clear(slot));
+                        }
+                    });
+                }
+            });
+            popover.popup();
+        }
+    });
+    state.grid.add_controller(right_click);
 }
 
 const APP_NAME: &str = "Lookout";

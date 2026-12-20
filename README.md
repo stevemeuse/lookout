@@ -24,7 +24,11 @@ CC BY), not real feeds. Authors and licences: [screenshot credits](docs/screensh
   3×3, 3×4 or 4×4 (rows × columns). With more cameras than slots, the grid
   shows a page at a time: ‹ › in the status bar or Page Up / Page Down, and
   only the cameras on the page stream. The grid follows the order of the
-  camera list: drag cameras in the list to reorder it. Grid tiles play the substream and
+  camera list: drag cameras in the list to reorder it.
+- **Custom views**: make as many as you like with **+** next to Views in the
+  sidebar. Pick a name and a grid size, then drag cameras from the camera list
+  onto its slots. Drag a tile onto another slot to swap them, or right-click it
+  to take it out. Only the view's cameras stream. Grid tiles play the substream and
   single view plays the main stream. Tiles reconnect on their own.
 - **Hardware decoding**: H.264 and H.265 on the GPU, picked automatically:
   - NVIDIA: NVDEC (the proprietary driver's CUDA video decoder).

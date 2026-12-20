@@ -1,5 +1,5 @@
-//! Sidebar: saved cameras, and cameras found on the network that are not
-//! saved yet. It only displays; every action goes to the window as an `Event`.
+//! Sidebar: views, saved cameras, and cameras found on the network that are
+//! not saved yet. It only displays; every action goes to the window as an `Event`.
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
@@ -9,6 +9,7 @@ use gtk::prelude::*;
 use gtk::{gdk, gio, glib};
 
 use crate::camera::SavedCamera;
+use crate::config::View;
 use crate::discovery::{self, DiscoveredDevice};
 
 pub enum Event {
@@ -26,6 +27,11 @@ pub enum Event {
     Move(String, Option<String>),
     /// A network scan finished.
     Scanned(Vec<DiscoveredDevice>),
+    /// Show a custom view in the grid (by id), or all cameras (None).
+    ShowView(Option<String>),
+    NewView,
+    EditView(String),
+    DeleteView(String),
 }
 
 pub struct Sidebar {
@@ -35,6 +41,8 @@ pub struct Sidebar {
 }
 
 struct Inner {
+    views_list: gtk::ListBox,
+    views: RefCell<Vec<View>>,
     saved_list: gtk::ListBox,
     found_list: gtk::ListBox,
     saved: RefCell<Vec<SavedCamera>>,
@@ -71,7 +79,23 @@ impl Sidebar {
         found_header.append(&heading("On the network"));
         found_header.append(&scan);
 
+        let views_list = gtk::ListBox::builder()
+            .selection_mode(gtk::SelectionMode::Single)
+            .css_classes(["navigation-sidebar"])
+            .build();
+        let new_view = gtk::Button::builder()
+            .icon_name("list-add-symbolic")
+            .tooltip_text("New view: pick a grid size, then drag cameras into it")
+            .css_classes(["lookout-pill"])
+            .valign(gtk::Align::Center)
+            .build();
+        let views_header = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+        views_header.append(&heading("Views"));
+        views_header.append(&new_view);
+
         let lists = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(6).build();
+        lists.append(&views_header);
+        lists.append(&views_list);
         lists.append(&heading("Cameras"));
         lists.append(&saved_list);
         lists.append(&found_header);
@@ -95,6 +119,8 @@ impl Sidebar {
         widget.append(&scroller);
 
         let inner = Rc::new(Inner {
+            views_list,
+            views: RefCell::default(),
             saved_list,
             found_list,
             saved: RefCell::default(),
@@ -139,6 +165,26 @@ impl Sidebar {
             }
         });
         inner.saved_list.add_controller(drop);
+
+        new_view.connect_clicked({
+            let inner = Rc::downgrade(&inner);
+            move |_| {
+                if let Some(inner) = inner.upgrade() {
+                    (inner.on_event)(Event::NewView);
+                }
+            }
+        });
+        // Row 0 is "All cameras", then the views in order.
+        inner.views_list.connect_row_activated({
+            let inner = Rc::downgrade(&inner);
+            move |_, row| {
+                let Some(inner) = inner.upgrade() else { return };
+                let view = usize::try_from(row.index() - 1)
+                    .ok()
+                    .and_then(|i| inner.views.borrow().get(i).map(|v| v.id.clone()));
+                (inner.on_event)(Event::ShowView(view));
+            }
+        });
 
         // Read what was clicked, release the borrow, then report it: the
         // handler may call back into the sidebar.
@@ -223,6 +269,64 @@ impl Sidebar {
         *self.inner.saved.borrow_mut() = saved.to_vec();
         *self.inner.found.borrow_mut() = found;
         self.render();
+    }
+
+    /// Show the views, and mark `active` (None: all cameras) as shown.
+    pub fn set_views(&self, views: &[View], active: Option<&str>) {
+        *self.inner.views.borrow_mut() = views.to_vec();
+        let list = &self.inner.views_list;
+        list.remove_all();
+        list.append(&self.view_row(None));
+        for view in views {
+            list.append(&self.view_row(Some(view)));
+        }
+        let index = active.and_then(|id| views.iter().position(|v| v.id == id)).map_or(0, |i| i + 1);
+        list.select_row(list.row_at_index(index as i32).as_ref());
+    }
+
+    fn view_row(&self, view: Option<&View>) -> gtk::ListBoxRow {
+        let Some(view) = view else {
+            let content = labels("All cameras", "Every camera · View ▸ Grid layout", false);
+            return gtk::ListBoxRow::builder().child(&content).build();
+        };
+        let size = super::layout::LAYOUTS
+            .iter()
+            .find(|(value, _)| *value == view.layout)
+            .map_or(view.layout.clone(), |(_, label)| label.replace('_', ""));
+        let count = view.slots.iter().filter(|id| !id.is_empty()).count();
+        let detail = match count {
+            0 => format!("{size} · empty"),
+            1 => format!("{size} · 1 camera"),
+            n => format!("{size} · {n} cameras"),
+        };
+        let menu = gtk::Box::builder().orientation(gtk::Orientation::Vertical).build();
+        let popover = gtk::Popover::builder().child(&menu).build();
+        for (label, make_event) in [
+            ("Name and size…", Event::EditView as fn(String) -> Event),
+            ("Delete", Event::DeleteView as fn(String) -> Event),
+        ] {
+            let button = gtk::Button::builder().label(label).css_classes(["flat"]).build();
+            let inner = Rc::downgrade(&self.inner);
+            let (id, popover) = (view.id.clone(), popover.clone());
+            button.connect_clicked(move |_| {
+                popover.popdown();
+                if let Some(inner) = inner.upgrade() {
+                    (inner.on_event)(make_event(id.clone()));
+                }
+            });
+            menu.append(&button);
+        }
+        let menu_button = gtk::MenuButton::builder()
+            .icon_name("view-more-symbolic")
+            .tooltip_text("View options")
+            .css_classes(["lookout-pill"])
+            .valign(gtk::Align::Center)
+            .popover(&popover)
+            .build();
+        let content = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+        content.append(&labels(&view.name, &detail, false));
+        content.append(&menu_button);
+        gtk::ListBoxRow::builder().child(&content).build()
     }
 
     /// Show a problem (e.g. a wrong password) under a saved camera, or clear it.
@@ -322,7 +426,10 @@ impl Sidebar {
         let content = gtk::Box::new(gtk::Orientation::Horizontal, 6);
         content.append(&labels);
         content.append(&menu_button);
-        let row = gtk::ListBoxRow::builder().child(&content).tooltip_text("Drag to reorder").build();
+        let row = gtk::ListBoxRow::builder()
+            .child(&content)
+            .tooltip_text("Drag to reorder, or onto a custom view's grid")
+            .build();
         row.add_controller(drag_source(&camera.id));
         row
     }

@@ -1,4 +1,4 @@
-//! The saved camera list: `~/.config/lookout/cameras.toml`.
+//! The saved camera list and custom views: `~/.config/lookout/cameras.toml`.
 //!
 //! Holds no passwords: those are in the system keyring (see `secrets`).
 
@@ -14,6 +14,73 @@ use crate::discovery::DiscoveredDevice;
 pub struct Config {
     #[serde(default, rename = "camera")]
     pub cameras: Vec<SavedCamera>,
+    #[serde(default, rename = "view")]
+    pub views: Vec<View>,
+}
+
+/// A custom view: a fixed grid whose slots the user filled with cameras.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct View {
+    pub id: String,
+    pub name: String,
+    /// "<rows>x<columns>", as the grid layouts.
+    pub layout: String,
+    /// A camera id per slot, in reading order; "" is an empty slot. May be
+    /// shorter than the layout (the rest is empty).
+    #[serde(default)]
+    pub slots: Vec<String>,
+}
+
+impl View {
+    /// The camera in `slot`, if any.
+    pub fn camera_at(&self, slot: usize) -> Option<&str> {
+        self.slots.get(slot).map(String::as_str).filter(|id| !id.is_empty())
+    }
+
+    /// Put `camera` in `slot`. If the view already shows it elsewhere, the
+    /// two slots swap, so a camera is never shown twice.
+    pub fn place(&mut self, slot: usize, camera: &str) {
+        let from = self.slots.iter().position(|id| id == camera);
+        self.grow(slot + 1);
+        match from {
+            Some(from) => self.slots.swap(from, slot),
+            None => self.slots[slot] = camera.to_string(),
+        }
+        self.trim();
+    }
+
+    /// Swap two slots' cameras (or a camera and an empty slot).
+    pub fn swap(&mut self, a: usize, b: usize) {
+        self.grow(a.max(b) + 1);
+        self.slots.swap(a, b);
+        self.trim();
+    }
+
+    pub fn clear(&mut self, slot: usize) {
+        if let Some(id) = self.slots.get_mut(slot) {
+            id.clear();
+        }
+        self.trim();
+    }
+
+    /// Change the grid. Slots past the new size are dropped.
+    pub fn set_layout(&mut self, layout: &str, slots: usize) {
+        self.layout = layout.to_string();
+        self.slots.truncate(slots);
+        self.trim();
+    }
+
+    fn grow(&mut self, len: usize) {
+        if self.slots.len() < len {
+            self.slots.resize(len, String::new());
+        }
+    }
+
+    fn trim(&mut self) {
+        while self.slots.last().is_some_and(String::is_empty) {
+            self.slots.pop();
+        }
+    }
 }
 
 /// Lookout's config folder: `~/.config/lookout/`.
@@ -95,9 +162,42 @@ impl Config {
         self.cameras.iter().map(|c| c.id.as_str()).ne(old.iter().map(String::as_str))
     }
 
+    /// Remove a camera, and take it out of every view.
     pub fn remove(&mut self, id: &str) -> Option<SavedCamera> {
         let index = self.cameras.iter().position(|c| c.id == id)?;
+        for view in &mut self.views {
+            while let Some(slot) = view.slots.iter().position(|s| s == id) {
+                view.clear(slot);
+            }
+        }
         Some(self.cameras.remove(index))
+    }
+
+    pub fn view(&self, id: &str) -> Option<&View> {
+        self.views.iter().find(|v| v.id == id)
+    }
+
+    pub fn view_mut(&mut self, id: &str) -> Option<&mut View> {
+        self.views.iter_mut().find(|v| v.id == id)
+    }
+
+    /// Add an empty view; returns its id.
+    pub fn add_view(&mut self, name: &str, layout: &str) -> String {
+        let id =
+            (1..).map(|n| format!("view-{n}")).find(|id| self.view(id).is_none()).expect("an unused view id");
+        self.views.push(View {
+            id: id.clone(),
+            name: name.to_string(),
+            layout: layout.to_string(),
+            slots: Vec::new(),
+        });
+        id
+    }
+
+    pub fn remove_view(&mut self, id: &str) -> bool {
+        let before = self.views.len();
+        self.views.retain(|v| v.id != id);
+        self.views.len() != before
     }
 
     /// Follow saved cameras whose IP address changed (e.g. a new DHCP
@@ -179,6 +279,55 @@ mod tests {
         std::fs::write(&path, "this is [not toml").unwrap();
         assert!(Config::load_from(&path).is_err());
         let _ = std::fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    #[test]
+    fn views_place_swap_and_shrink() {
+        let mut config = Config::default();
+        for id in ["a", "b", "c"] {
+            config.upsert(camera(id, "192.0.2.1"));
+        }
+        let id = config.add_view("Front", "2x2");
+        assert_eq!(id, "view-1");
+        assert_eq!(config.add_view("Back", "1x2"), "view-2");
+        let view = config.view_mut(&id).unwrap();
+        view.place(3, "a");
+        assert_eq!(view.slots, ["", "", "", "a"]);
+        view.place(0, "b");
+        // Already shown: it moves (swaps), never appears twice.
+        view.place(1, "a");
+        assert_eq!(view.slots, ["b", "a"]);
+        view.place(1, "b");
+        assert_eq!(view.slots, ["a", "b"]);
+        view.swap(0, 2);
+        assert_eq!(view.slots, ["", "b", "a"]);
+        assert_eq!((view.camera_at(0), view.camera_at(1), view.camera_at(9)), (None, Some("b"), None));
+        view.clear(2);
+        assert_eq!(view.slots, ["", "b"]);
+        view.place(3, "c");
+        view.set_layout("1x2", 2);
+        assert_eq!((view.layout.as_str(), view.slots.clone()), ("1x2", vec!["".to_string(), "b".into()]));
+        // Removing a camera takes it out of the views.
+        config.remove("b");
+        assert!(config.view(&id).unwrap().slots.is_empty());
+        assert!(config.remove_view("view-2"));
+        assert!(!config.remove_view("view-2"));
+        // A freed id is used again.
+        assert_eq!(config.add_view("Again", "3x3"), "view-2");
+    }
+
+    #[test]
+    fn views_round_trip_through_file() {
+        let path = temp_path("views");
+        let mut config = Config::default();
+        config.upsert(camera("a", "192.0.2.1"));
+        let id = config.add_view("Front", "1x3");
+        config.view_mut(&id).unwrap().place(2, "a");
+        config.save_to(&path).unwrap();
+        let loaded = Config::load_from(&path).unwrap();
+        std::fs::remove_file(&path).ok();
+        assert_eq!(loaded.views, config.views);
+        assert_eq!(loaded.views[0].camera_at(2), Some("a"));
     }
 
     #[test]

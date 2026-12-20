@@ -169,6 +169,9 @@ button.lookout-pill:disabled, button.lookout-pill:checked:disabled {{
 .lookout-sidebar row.lookout-dragging {{ opacity: 0.4; }}
 .lookout-sidebar row.lookout-drop-above {{ box-shadow: inset 0 2px {REFLECTED_COLOR}; }}
 .lookout-sidebar row.lookout-drop-below {{ box-shadow: inset 0 -2px {REFLECTED_COLOR}; }}
+/* Custom views: the slot a camera would be dropped in, and the tile being dragged. */
+.lookout-drop-slot {{ box-shadow: inset 0 0 0 3px {REFLECTED_COLOR}; }}
+.lookout-tile.lookout-dragging, overlay.lookout-dragging {{ opacity: 0.4; }}
 .lookout-sidebar list {{ background-color: transparent; color: {TEXT_COLOR}; }}
 .lookout-sidebar row {{
     border-radius: 6px;

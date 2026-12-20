@@ -34,6 +34,8 @@ pub struct Settings {
     pub grid_layout: String,
     /// The grid page shown, from 0 (fixed layouts with more cameras than slots).
     pub grid_page: usize,
+    /// The custom view shown in the grid (its id), or None for all cameras.
+    pub grid_view: Option<String>,
     /// Volume of a camera's microphone when listening (1.0 = as sent).
     pub listen_volume: f64,
     /// Volume of the computer's microphone when talking (1.0 = as recorded).
@@ -55,6 +57,7 @@ impl Default for Settings {
             show_controls: true,
             grid_layout: "auto".into(),
             grid_page: 0,
+            grid_view: None,
             listen_volume: 1.0,
             talk_volume: 1.0,
         }
