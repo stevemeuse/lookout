@@ -31,6 +31,16 @@
   </provides>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="0.2.6" date="2026-12-20">
+      <description>
+        <p>Custom views.</p>
+        <ul>
+          <li>Make as many views as you like: pick a name and a grid size, then drag cameras from the camera list into it</li>
+          <li>Drag a tile onto another slot to swap them, or right-click it to take it out</li>
+          <li>Only the cameras in the view stream</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.2.5" date="2026-12-20">
       <description>
         <p>Grid layouts and camera order.</p>

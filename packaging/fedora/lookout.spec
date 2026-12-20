@@ -4,7 +4,7 @@
 %global debug_package %{nil}
 
 Name:           lookout
-Version:        0.2.5
+Version:        0.2.6
 Release:        1%{?dist}
 Summary:        Live view, motion alerts and settings for IP cameras
 License:        MIT
@@ -67,6 +67,9 @@ appstream-util validate-relax --nonet %{buildroot}%{_metainfodir}/io.github.stev
 %{_datadir}/icons/hicolor/scalable/apps/io.github.stevemeuse.Lookout.svg
 
 %changelog
+* Sun Dec 20 2026 Steve Meuse <18747184+stevemeuse@users.noreply.github.com> - 0.2.6-1
+- Custom views: name a grid and drag cameras into it, as many as you like
+
 * Sun Dec 20 2026 Steve Meuse <18747184+stevemeuse@users.noreply.github.com> - 0.2.5-1
 - Grid layouts: Automatic, 1x2, 1x3, 2x2, 3x3, 3x4, 4x4, with pages
 - Drag cameras in the camera list to reorder it (and the grid)

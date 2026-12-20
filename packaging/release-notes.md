@@ -1,3 +1,12 @@
+## What's new in 0.2.6
+
+- **Custom views**: click **+** next to Views in the sidebar, pick a name and
+  a grid size (1×2 up to 4×4), then drag cameras from the camera list onto its
+  slots. Make as many views as you like.
+- Drag a tile onto another slot to swap them, or right-click it to take it
+  out. View ▸ Grid layout or the view's ⋯ menu changes its size.
+- Only the view's cameras stream. Lookout reopens the view you were on.
+
 ## What's new in 0.2.5
 
 - **Grid layouts**: View ▸ Grid layout picks Automatic (every camera, as
