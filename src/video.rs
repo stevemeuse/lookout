@@ -5,11 +5,15 @@
 //! vah265dec: Intel and AMD) otherwise, and software as the last resort (see
 //! `choose_decoders`).
 //!
-//! Decoded frames currently reach GTK in system memory, from every decoder
-//! (the sink logs it, see `Player::decoder`): GTK's EGL context does not take
-//! NVDEC's GL output (not-negotiated even with nothing in between), and VA-API
-//! would need DMA-BUF. glsinkbin is deliberately not used: its GL elements
-//! fail to find a context in this setup.
+//! How frames reach GTK (logged per stream, see `Player::decoder`):
+//! - VA-API: as DMA-BUF (gst-plugin-gtk4's `dmabuf` feature) when GTK's display
+//!   can import the decoder's layout (DRM modifier), i.e. when the same GPU
+//!   decodes and drives the screen; otherwise copied through system memory.
+//! - NVDEC and software: system memory. Any GStreamer GL element (NVDEC's GL
+//!   output, glupload, glcolorconvert, glsinkbin) needs a GL context shared
+//!   with GTK's, and GStreamer 1.24 cannot share with GTK 4.14's config-less
+//!   EGL context ("wrapped context could not retrieve config", EGL_BAD_CONTEXT).
+//!   The sink would also take GL frames only as RGBA, while NVDEC gives NV12.
 //!
 //! All pipelines share one CUDA context and one VA display (see
 //! `share_context`): with one CUDA context per pipeline, a 9-camera grid used
@@ -151,7 +155,8 @@ impl Player {
         let paintable = gtksink.property::<gdk::Paintable>("paintable");
 
         // videoconvert turns the decoders' NV12 into a format the sink takes
-        // in system memory (without it, linking fails with "Noformat").
+        // in system memory (without it, linking fails with "Noformat"), and
+        // passes DMA-BUF frames the sink accepts through untouched.
         let sink = gst::Bin::new();
         let convert = gst::ElementFactory::make("videoconvert").build()?;
         sink.add_many([&convert, &gtksink])?;
