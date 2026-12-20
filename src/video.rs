@@ -114,8 +114,8 @@ pub const CODECS: [&str; 2] = ["h264", "h265"];
 /// `LOOKOUT_HWDEC_H264` / `LOOKOUT_HWDEC_H265` to override it for one.
 /// Intel's media driver 24.1 hangs the GPU's video engine on Reolink's
 /// H.265 main streams (Iris Xe, 2026-12-20; with and without DMA-BUF, so the
-/// decoder itself), so `LOOKOUT_HWDEC_H265=software` keeps VA-API for the
-/// H.264 substreams.
+/// decoder itself; driver 26.4.3 fixes it), so `LOOKOUT_HWDEC_H265=software`
+/// keeps VA-API for the H.264 substreams.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct DecoderChoices {
     pub h264: DecoderChoice,

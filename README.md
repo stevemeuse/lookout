@@ -137,7 +137,7 @@ from the camera: they never change its settings.
 
 ### Environment variables
 
-- `LOOKOUT_HWDEC` picks the decoder: `auto` (NVIDIA, then VA-API, then software), `nvdec`, `va` or `software` (`0` also works). `LOOKOUT_HWDEC_H264` and `LOOKOUT_HWDEC_H265` override it for one codec: on Intel graphics where H.265 hangs the GPU (see the log, or `journalctl -k | grep 'GPU HANG'`), `LOOKOUT_HWDEC_H265=software` keeps hardware decoding for H.264.
+- `LOOKOUT_HWDEC` picks the decoder: `auto` (NVIDIA, then VA-API, then software), `nvdec`, `va` or `software` (`0` also works). `LOOKOUT_HWDEC_H264` and `LOOKOUT_HWDEC_H265` override it for one codec: on Intel graphics where H.265 hangs the GPU (see the log, or `journalctl -k | grep 'GPU HANG'`), `LOOKOUT_HWDEC_H265=software` keeps hardware decoding for H.264. Ubuntu 24.04's intel-media-va-driver 24.1.0 does this on Iris Xe; a newer driver (26.4.3 tested) fixes it.
 - `XDG_CONFIG_HOME` moves the config folder, which is handy for testing
   without touching your real camera list.
 
