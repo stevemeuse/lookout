@@ -1,3 +1,12 @@
+lookout (0.2.2-1) noble; urgency=medium
+
+  * Fix red video on Intel graphics: DMA-BUF is off by default
+    (LOOKOUT_DMABUF=1 turns it on).
+  * LOOKOUT_HWDEC_H264 and LOOKOUT_HWDEC_H265 choose the decoder per codec.
+  * Streams recover after a GPU hang instead of failing until restart.
+
+ -- Steve Meuse <18747184+stevemeuse@users.noreply.github.com>  Sun, 20 Dec 2026 16:00:00 +0000
+
 lookout (0.2.1-1) noble; urgency=medium
 
   * Fix a crash when switching cameras while one is connecting.
