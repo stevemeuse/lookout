@@ -28,7 +28,7 @@ BuildRequires:  libappstream-glib
 Requires:       gstreamer1-plugins-base
 Requires:       gstreamer1-plugins-good
 Requires:       gstreamer1-plugins-bad-free
-# Software H.264 decoding without an NVIDIA GPU. RPM Fusion's gstreamer1-libav
+# Software H.264 decoding without a hardware decoder. RPM Fusion's gstreamer1-libav
 # adds H.265 as well.
 Recommends:     gstreamer1-plugin-openh264
 Recommends:     gstreamer1-plugin-libav
@@ -39,8 +39,8 @@ Recommends:     libva-intel-media-driver
 
 %description
 Lookout is a Linux desktop client for IP cameras: ONVIF discovery, live view
-of one camera or a grid of up to nine with hardware decoding on NVIDIA GPUs,
-motion alerts, camera settings and pan/tilt/zoom for Reolink cameras.
+of one camera or a grid of up to nine with hardware video decoding on NVIDIA
+(NVDEC), Intel and AMD (VA-API) GPUs, motion alerts, camera settings and pan/tilt/zoom for Reolink cameras.
 
 %prep
 %autosetup -n lookout-%{version}

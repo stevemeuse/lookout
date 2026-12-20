@@ -4,8 +4,8 @@
 
 A Linux desktop client for IP cameras: live view of one camera or a grid of
 up to nine, ONVIF discovery, motion alerts, camera settings, and pan/tilt/zoom
-controls. Built with Rust, GTK4 and GStreamer, with hardware decoding on NVIDIA
-GPUs.
+controls. Built with Rust, GTK4 and GStreamer, with hardware video decoding on
+NVIDIA, Intel and AMD GPUs.
 
 Lookout started with Reolink cameras and doorbells and works with other ONVIF
 cameras too. It runs on Linux only.
@@ -22,9 +22,16 @@ CC BY), not real feeds. Authors and licences: [screenshot credits](docs/screensh
 - **Live view**: one camera, or a grid of up to 3×3. Grid tiles play the
   substream and single view plays the main stream. Tiles reconnect on their
   own.
-- **Hardware decoding**: H.264/H.265 through NVDEC on NVIDIA or VA-API on Intel and AMD. All streams share one CUDA
-  context, so nine cameras use about 290 MB of GPU memory. If there's no
-  NVIDIA GPU, Lookout decodes in software.
+- **Hardware decoding**: H.264 and H.265 on the GPU, picked automatically:
+  - NVIDIA: NVDEC (the proprietary driver's CUDA video decoder).
+  - Intel and AMD: VA-API, through the Mesa or Intel media driver (tested on
+    Intel Iris Xe and an AMD Ryzen iGPU).
+  - Anything else: software decoding.
+
+  All streams share one GPU context, so a nine-camera grid uses about 290 MB of
+  GPU memory on NVIDIA and about 150 MB on an AMD iGPU, at 6–7% of one CPU
+  core (15% in software). `LOOKOUT_HWDEC` overrides the choice (see
+  [Environment variables](#environment-variables)).
 - **Motion alerts**: ONVIF event subscriptions. A tile gets a red outline while
   something is detected, and you get a desktop notification that opens the
   camera when clicked.

@@ -12,7 +12,7 @@
     <p>
       Lookout is a Linux desktop client for IP cameras. It finds ONVIF cameras
       on the local network and shows one camera or a grid of up to nine, with
-      hardware decoding on NVIDIA GPUs.
+      hardware video decoding on NVIDIA (NVDEC), Intel and AMD (VA-API) GPUs.
     </p>
     <ul>
       <li>ONVIF discovery that follows cameras across IP address changes</li>

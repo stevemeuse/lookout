@@ -46,9 +46,9 @@ section = "video"
 priority = "optional"
 extended-description = """\
 Lookout is a Linux desktop client for IP cameras: ONVIF discovery, live \
-view of one camera or a grid of up to nine with hardware decoding on NVIDIA \
-GPUs, motion alerts, camera settings and pan/tilt/zoom for Reolink cameras."""
-# rtspsrc is in -good; h264parse/h265parse and NVDEC (nvcodec) are in -bad.
+view of one camera or a grid of up to nine with hardware video decoding on \
+NVIDIA (NVDEC), Intel and AMD (VA-API) GPUs, motion alerts, camera settings and pan/tilt/zoom for Reolink cameras."""
+# rtspsrc is in -good; h264parse/h265parse, NVDEC (nvcodec) and VA-API (va) are in -bad.
 depends = "$auto, gstreamer1.0-plugins-base, gstreamer1.0-plugins-good, gstreamer1.0-plugins-bad"
 # Software decoding, and a VA-API driver for Intel/AMD hardware decoding
 # (va-driver is provided by mesa-va-drivers, intel-media-va-driver, ...).
