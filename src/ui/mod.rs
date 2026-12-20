@@ -721,6 +721,7 @@ impl State {
                     self.refresh_sidebar();
                     // Tiles that keep their camera keep streaming.
                     self.rebuild_grid(None);
+                    self.sidebar().highlight(&id);
                 }
             }
             Event::Scanned(devices) => {

@@ -342,6 +342,16 @@ impl Sidebar {
         }
     }
 
+    /// Highlight a saved camera that was just moved, and give it the
+    /// keyboard focus (rebuilding the rows otherwise leaves both on the
+    /// first one).
+    pub fn highlight(&self, camera_id: &str) {
+        self.select(Some(camera_id));
+        if let Some(row) = self.inner.saved_list.selected_row() {
+            row.grab_focus();
+        }
+    }
+
     /// Highlight the saved camera being shown.
     pub fn select(&self, camera_id: Option<&str>) {
         let index = camera_id.and_then(|id| self.inner.saved.borrow().iter().position(|c| c.id == id));
@@ -360,10 +370,16 @@ impl Sidebar {
             .and_then(|i| inner.saved.borrow().get(i).map(|c| c.id.clone()));
 
         inner.saved_list.remove_all();
-        for camera in inner.saved.borrow().iter() {
+        let saved = inner.saved.borrow();
+        for (index, camera) in saved.iter().enumerate() {
             let problem = inner.problems.borrow().get(&camera.id).cloned();
-            inner.saved_list.append(&self.saved_row(camera, problem.as_deref()));
+            // Where Move up / Move down put it: before the camera above, or
+            // before the one two below (the end of the list past the last).
+            let up = index.checked_sub(1).map(|i| Some(saved[i].id.clone()));
+            let down = (index + 1 < saved.len()).then(|| saved.get(index + 2).map(|c| c.id.clone()));
+            inner.saved_list.append(&self.saved_row(camera, problem.as_deref(), [up, down]));
         }
+        drop(saved);
         inner.found_list.remove_all();
         for device in inner.found.borrow().iter() {
             inner.found_list.append(&found_row(device));
@@ -371,7 +387,14 @@ impl Sidebar {
         self.select(selected.as_deref());
     }
 
-    fn saved_row(&self, camera: &SavedCamera, problem: Option<&str>) -> gtk::ListBoxRow {
+    /// `moves`: where Move up and Move down put the camera (see Event::Move),
+    /// or None where it cannot move that way.
+    fn saved_row(
+        &self,
+        camera: &SavedCamera,
+        problem: Option<&str>,
+        moves: [Option<Option<String>>; 2],
+    ) -> gtk::ListBoxRow {
         let detail = match problem {
             Some(problem) => format!("{} · {problem}", camera.host),
             None => camera.host.clone(),
@@ -412,6 +435,25 @@ impl Sidebar {
                     (inner.on_event)(Event::SetAlerts(id.clone(), check.is_active()));
                 }
             });
+        }
+        menu.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
+        for (label, before) in ["Move up", "Move down"].into_iter().zip(moves) {
+            let button =
+                gtk::Button::builder().label(label).sensitive(before.is_some()).css_classes(["flat"]).build();
+            let inner = Rc::downgrade(&self.inner);
+            let (id, popover) = (camera.id.clone(), popover.clone());
+            button.connect_clicked(move |_| {
+                popover.popdown();
+                let Some(before) = before.clone() else { return };
+                // After the popover closes: the move rebuilds the rows.
+                let (inner, id) = (inner.clone(), id.clone());
+                glib::idle_add_local_once(move || {
+                    if let Some(inner) = inner.upgrade() {
+                        (inner.on_event)(Event::Move(id, before));
+                    }
+                });
+            });
+            menu.append(&button);
         }
         menu.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
         menu.append(&alerts);
