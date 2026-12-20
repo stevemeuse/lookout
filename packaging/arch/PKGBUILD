@@ -1,6 +1,6 @@
 # Maintainer: Steve Meuse <18747184+stevemeuse@users.noreply.github.com>
 pkgname=lookout
-pkgver=0.2.6
+pkgver=0.2.7
 pkgrel=1
 pkgdesc="Live view, motion alerts and settings for IP cameras"
 arch=('x86_64')

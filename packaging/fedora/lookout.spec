@@ -4,7 +4,7 @@
 %global debug_package %{nil}
 
 Name:           lookout
-Version:        0.2.6
+Version:        0.2.7
 Release:        1%{?dist}
 Summary:        Live view, motion alerts and settings for IP cameras
 License:        MIT
@@ -67,6 +67,10 @@ appstream-util validate-relax --nonet %{buildroot}%{_metainfodir}/io.github.stev
 %{_datadir}/icons/hicolor/scalable/apps/io.github.stevemeuse.Lookout.svg
 
 %changelog
+* Sun Dec 20 2026 Steve Meuse <18747184+stevemeuse@users.noreply.github.com> - 0.2.7-1
+- Fullscreen (F11) and snapshots (Ctrl+S)
+- Move up and Move down in the camera menu
+
 * Sun Dec 20 2026 Steve Meuse <18747184+stevemeuse@users.noreply.github.com> - 0.2.6-1
 - Custom views: name a grid and drag cameras into it, as many as you like
 

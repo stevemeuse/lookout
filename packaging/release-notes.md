@@ -1,3 +1,13 @@
+## What's new in 0.2.7
+
+- **Fullscreen**: F11 (or View ▸ Fullscreen) shows only the video, for a
+  spare monitor as a camera wall. Escape in the grid leaves it.
+- **Snapshots**: in single view, the camera button in the status bar (or
+  Ctrl+S) saves the frame on screen, at the stream's full resolution, as a PNG
+  in `~/Pictures/Lookout/`.
+- **Move up / Move down** in each camera's ⋯ menu, besides dragging. The
+  moved camera stays highlighted.
+
 ## What's new in 0.2.6
 
 - **Custom views**: click **+** next to Views in the sidebar, pick a name and

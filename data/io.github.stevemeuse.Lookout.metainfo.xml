@@ -31,6 +31,16 @@
   </provides>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="0.2.7" date="2026-12-20">
+      <description>
+        <p>Fullscreen and snapshots.</p>
+        <ul>
+          <li>Fullscreen (F11) shows only the video</li>
+          <li>Snapshots (Ctrl+S) save the frame on screen at full resolution in Pictures/Lookout</li>
+          <li>Move up and Move down in each camera's menu</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.2.6" date="2026-12-20">
       <description>
         <p>Custom views.</p>
