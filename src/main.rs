@@ -34,6 +34,8 @@ usage: lookout [camera IP | stream URI]
 <camera> is a saved camera's IP address, name or id.
 LOOKOUT_HWDEC picks the video decoder: auto (NVIDIA, then VA-API for Intel
 and AMD, then software), nvdec, va, or software (also 0).
+LOOKOUT_HWDEC_H264 and LOOKOUT_HWDEC_H265 override it for one codec, e.g.
+LOOKOUT_HWDEC_H265=software.
 Started without a terminal, Lookout logs to ~/.local/state/lookout/lookout.log.
 ";
 
@@ -84,7 +86,7 @@ fn main() -> anyhow::Result<()> {
 
     gst::init()?;
     gstgtk4::plugin_register_static()?;
-    video::choose_decoders(video::DecoderChoice::from_env()?);
+    video::choose_decoders(video::DecoderChoices::from_env()?);
 
     // Optional: `lookout <camera IP or URI>` connects at startup.
     let initial = std::env::args().nth(1);

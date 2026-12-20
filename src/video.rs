@@ -35,12 +35,16 @@ const SHARED_CONTEXT_TYPES: [&str; 2] = ["gst.cuda.context", "gst.va.display.han
 /// The first context of each shared type any pipeline created, handed to all later ones.
 static SHARED_CONTEXTS: std::sync::Mutex<Vec<gst::Context>> = std::sync::Mutex::new(Vec::new());
 
+/// The shared contexts one pipeline uses, so they can be forgotten if it fails.
+type UsedContexts = std::sync::Arc<std::sync::Mutex<Vec<gst::Context>>>;
+
 /// Runs on GStreamer's streaming threads: answer decoders that ask for a
 /// shared context type with the one already made, and remember the first
 /// one of each type. Pipelines that start at the very same moment may still
-/// each create one.
-fn share_context(message: &gst::Message) {
+/// each create one. `used` collects the contexts this pipeline got or made.
+fn share_context(message: &gst::Message, used: &UsedContexts) {
     let mut shared = SHARED_CONTEXTS.lock().unwrap_or_else(|p| p.into_inner());
+    let mut used = used.lock().unwrap_or_else(|p| p.into_inner());
     match message.view() {
         gst::MessageView::NeedContext(need) if SHARED_CONTEXT_TYPES.contains(&need.context_type()) => {
             let context = shared.iter().find(|c| c.context_type() == need.context_type());
@@ -48,20 +52,40 @@ fn share_context(message: &gst::Message) {
                 (context, message.src().and_then(|s| s.downcast_ref::<gst::Element>()))
             {
                 element.set_context(context);
+                used.push(context.clone());
             }
         }
         gst::MessageView::HaveContext(have) => {
             let context = have.context();
             let kind = context.context_type();
-            if SHARED_CONTEXT_TYPES.contains(&kind) && !shared.iter().any(|c| c.context_type() == kind) {
-                shared.push(context);
+            if SHARED_CONTEXT_TYPES.contains(&kind) {
+                if !shared.iter().any(|c| c.context_type() == kind) {
+                    shared.push(context.clone());
+                }
+                used.push(context);
             }
         }
         _ => {}
     }
 }
 
-/// Which decoders to use, from `LOOKOUT_HWDEC`.
+/// After a pipeline failed in its decoder or stream (not the network or
+/// login), stop handing out the shared contexts it used, so the next
+/// pipelines make fresh ones. A GPU hang (i915 "GPU HANG ... Resetting vcs0")
+/// leaves the VA display unusable: before this, every later stream sharing
+/// it failed with not-negotiated until Lookout was restarted. Pipelines still
+/// holding the old context keep it until they stop.
+fn forget_shared_contexts(used: &UsedContexts) {
+    let used = used.lock().unwrap_or_else(|p| p.into_inner());
+    let mut shared = SHARED_CONTEXTS.lock().unwrap_or_else(|p| p.into_inner());
+    let before = shared.len();
+    shared.retain(|c| !used.iter().any(|u| u.as_ptr() == c.as_ptr()));
+    if shared.len() < before {
+        eprintln!("lookout: dropped the shared decoder context after a stream error; the next connection makes a new one");
+    }
+}
+
+/// Which decoders to use for a codec (see `DecoderChoices`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DecoderChoice {
     /// NVDEC if there is an NVIDIA GPU, else VA-API, else software.
@@ -72,49 +96,88 @@ pub enum DecoderChoice {
 }
 
 impl DecoderChoice {
-    /// `LOOKOUT_HWDEC`: unset or `auto`, `nvdec`, `va`, or `0`/`software`.
-    pub fn from_env() -> Result<Self> {
-        let value = std::env::var("LOOKOUT_HWDEC").unwrap_or_default();
+    fn parse(variable: &str, value: &str) -> Result<Self> {
         match value.trim().to_ascii_lowercase().as_str() {
             "" | "auto" | "1" => Ok(Self::Auto),
             "nvdec" | "nvidia" | "cuda" => Ok(Self::Nvdec),
             "va" | "vaapi" | "va-api" | "intel" | "amd" => Ok(Self::Va),
             "0" | "software" | "sw" | "off" | "none" => Ok(Self::Software),
-            other => Err(anyhow!("LOOKOUT_HWDEC={other}: use auto, nvdec, va or software")),
+            other => Err(anyhow!("{variable}={other}: use auto, nvdec, va or software")),
         }
     }
 }
 
-/// The H.264/H.265 decoders of a hardware family, as registered on this machine.
+/// The codecs Lookout picks a decoder for, as in the decoders' names.
+pub const CODECS: [&str; 2] = ["h264", "h265"];
+
+/// Which decoders to use for each codec: `LOOKOUT_HWDEC` for all, and
+/// `LOOKOUT_HWDEC_H264` / `LOOKOUT_HWDEC_H265` to override it for one.
+/// Intel's media driver 24.1 hangs the GPU's video engine on Reolink's
+/// H.265 main streams (Iris Xe, 2026-12-20; with and without DMA-BUF, so the
+/// decoder itself), so `LOOKOUT_HWDEC_H265=software` keeps VA-API for the
+/// H.264 substreams.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DecoderChoices {
+    pub h264: DecoderChoice,
+    pub h265: DecoderChoice,
+}
+
+impl DecoderChoices {
+    pub fn from_env() -> Result<Self> {
+        let read = |variable: &str| std::env::var(variable).ok().filter(|v| !v.trim().is_empty());
+        let all = match read("LOOKOUT_HWDEC") {
+            Some(value) => DecoderChoice::parse("LOOKOUT_HWDEC", &value)?,
+            None => DecoderChoice::Auto,
+        };
+        let codec = |variable: &str| match read(variable) {
+            Some(value) => DecoderChoice::parse(variable, &value),
+            None => Ok(all),
+        };
+        Ok(Self { h264: codec("LOOKOUT_HWDEC_H264")?, h265: codec("LOOKOUT_HWDEC_H265")? })
+    }
+
+    fn for_codec(&self, codec: &str) -> DecoderChoice {
+        if codec == "h265" {
+            self.h265
+        } else {
+            self.h264
+        }
+    }
+}
+
+/// The `codec` decoders of a hardware family, as registered on this machine.
 /// The VA plugin names extra GPUs' decoders e.g. `varenderD129h264dec`.
-fn hardware_decoders(plugin: &str) -> Vec<gst::PluginFeature> {
+fn hardware_decoders(plugin: &str, codec: &str) -> Vec<gst::PluginFeature> {
+    let suffix = format!("{codec}dec");
     gst::Registry::get()
         .features_by_plugin(plugin)
         .into_iter()
         .filter(|f| f.is::<gst::ElementFactory>())
-        .filter(|f| f.name().ends_with("h264dec") || f.name().ends_with("h265dec"))
+        .filter(|f| f.name().ends_with(&suffix))
         .collect()
 }
 
-/// Rank the decoders so decodebin picks them in the order `choice` asks
+/// Rank the decoders so decodebin picks them in the order `choices` asks
 /// for. Leaving it to GStreamer's own ranks is not enough: NVDEC and VA-API
 /// both have rank primary + 1, and the tie goes to whichever sorts first.
-pub fn choose_decoders(choice: DecoderChoice) {
-    let (nvdec, va) = match choice {
-        DecoderChoice::Auto => (gst::Rank::PRIMARY + 2, gst::Rank::PRIMARY + 1),
-        DecoderChoice::Nvdec => (gst::Rank::PRIMARY + 2, gst::Rank::NONE),
-        DecoderChoice::Va => (gst::Rank::NONE, gst::Rank::PRIMARY + 2),
-        DecoderChoice::Software => (gst::Rank::NONE, gst::Rank::NONE),
-    };
-    for feature in hardware_decoders("nvcodec") {
-        feature.set_rank(nvdec);
-    }
-    for feature in hardware_decoders("va") {
-        feature.set_rank(va);
-    }
-    // The older gstreamer-vaapi plugin, if installed, must not win either.
-    for feature in hardware_decoders("vaapi") {
-        feature.set_rank(gst::Rank::NONE);
+pub fn choose_decoders(choices: DecoderChoices) {
+    for codec in CODECS {
+        let (nvdec, va) = match choices.for_codec(codec) {
+            DecoderChoice::Auto => (gst::Rank::PRIMARY + 2, gst::Rank::PRIMARY + 1),
+            DecoderChoice::Nvdec => (gst::Rank::PRIMARY + 2, gst::Rank::NONE),
+            DecoderChoice::Va => (gst::Rank::NONE, gst::Rank::PRIMARY + 2),
+            DecoderChoice::Software => (gst::Rank::NONE, gst::Rank::NONE),
+        };
+        for feature in hardware_decoders("nvcodec", codec) {
+            feature.set_rank(nvdec);
+        }
+        for feature in hardware_decoders("va", codec) {
+            feature.set_rank(va);
+        }
+        // The older gstreamer-vaapi plugin, if installed, must not win either.
+        for feature in hardware_decoders("vaapi", codec) {
+            feature.set_rank(gst::Rank::NONE);
+        }
     }
 }
 
@@ -145,6 +208,7 @@ pub struct Player {
     pipeline: gst::Pipeline,
     pub paintable: gdk::Paintable,
     bus_watch: Option<gst::bus::BusWatchGuard>,
+    used_contexts: UsedContexts,
 }
 
 impl Player {
@@ -198,7 +262,7 @@ impl Player {
             }
         });
 
-        Ok(Self { pipeline, paintable, bus_watch: None })
+        Ok(Self { pipeline, paintable, bus_watch: None, used_contexts: Default::default() })
     }
 
     /// Start playing. `on_error` is called on the GTK main thread with a
@@ -206,15 +270,21 @@ impl Player {
     /// stream ends.
     pub fn play(&mut self, on_error: impl Fn(String) + 'static) -> Result<()> {
         let bus = self.pipeline.bus().ok_or_else(|| anyhow!("pipeline has no bus"))?;
-        bus.set_sync_handler(|_, message| {
-            share_context(message);
+        let used = self.used_contexts.clone();
+        bus.set_sync_handler(move |_, message| {
+            share_context(message, &used);
             gst::BusSyncReply::Pass
         });
+        let used = self.used_contexts.clone();
         let watch = bus.add_watch_local(move |_, msg| {
             match msg.view() {
                 gst::MessageView::Error(err) => {
                     let message = user_message(err);
                     eprintln!("lookout: {message} ({:?})", err.debug());
+                    // Network and login failures say nothing about the GPU.
+                    if !err.error().is::<gst::ResourceError>() {
+                        forget_shared_contexts(&used);
+                    }
                     on_error(message);
                 }
                 // A live camera stream should never end: treat it as a failure.
@@ -309,23 +379,81 @@ fn configure_rtsp_source(source: &gst::Element, credentials: Option<&Credentials
 mod tests {
     use super::*;
 
-    fn choice(value: &str) -> Result<DecoderChoice> {
-        std::env::set_var("LOOKOUT_HWDEC", value);
-        let result = DecoderChoice::from_env();
-        std::env::remove_var("LOOKOUT_HWDEC");
+    fn choices(vars: &[(&str, &str)]) -> Result<DecoderChoices> {
+        const ALL: [&str; 3] = ["LOOKOUT_HWDEC", "LOOKOUT_HWDEC_H264", "LOOKOUT_HWDEC_H265"];
+        for (name, value) in vars {
+            std::env::set_var(name, value);
+        }
+        let result = DecoderChoices::from_env();
+        for name in ALL {
+            std::env::remove_var(name);
+        }
         result
+    }
+
+    fn choice(value: &str) -> Result<DecoderChoice> {
+        let result = choices(&[("LOOKOUT_HWDEC", value)])?;
+        assert_eq!(result.h264, result.h265, "LOOKOUT_HWDEC alone sets both codecs");
+        Ok(result.h264)
     }
 
     #[test]
     fn decoder_choice_from_env() {
-        // One test, so no other test sees LOOKOUT_HWDEC half-set.
-        assert_eq!(choice("").unwrap(), DecoderChoice::Auto);
-        assert_eq!(choice("NVDEC").unwrap(), DecoderChoice::Nvdec);
-        assert_eq!(choice("va").unwrap(), DecoderChoice::Va);
-        assert_eq!(choice("vaapi").unwrap(), DecoderChoice::Va);
-        assert_eq!(choice("0").unwrap(), DecoderChoice::Software, "the old way to turn it off");
-        assert_eq!(choice("software").unwrap(), DecoderChoice::Software);
+        // One test, so no other test sees LOOKOUT_HWDEC* half-set.
+        use DecoderChoice::*;
+        assert_eq!(choice("").unwrap(), Auto);
+        assert_eq!(choice("NVDEC").unwrap(), Nvdec);
+        assert_eq!(choice("va").unwrap(), Va);
+        assert_eq!(choice("vaapi").unwrap(), Va);
+        assert_eq!(choice("0").unwrap(), Software, "the old way to turn it off");
+        assert_eq!(choice("software").unwrap(), Software);
         assert!(choice("quicksync").is_err());
+
+        let both = |h264, h265| DecoderChoices { h264, h265 };
+        assert_eq!(choices(&[("LOOKOUT_HWDEC_H265", "software")]).unwrap(), both(Auto, Software));
+        assert_eq!(
+            choices(&[("LOOKOUT_HWDEC", "va"), ("LOOKOUT_HWDEC_H265", "sw")]).unwrap(),
+            both(Va, Software)
+        );
+        assert_eq!(
+            choices(&[("LOOKOUT_HWDEC", "0"), ("LOOKOUT_HWDEC_H264", "va")]).unwrap(),
+            both(Va, Software)
+        );
+        assert_eq!(choices(&[("LOOKOUT_HWDEC", "va"), ("LOOKOUT_HWDEC_H264", " ")]).unwrap(), both(Va, Va));
+        let err = choices(&[("LOOKOUT_HWDEC_H265", "qsv")]).unwrap_err();
+        assert!(err.to_string().starts_with("LOOKOUT_HWDEC_H265=qsv"), "{err}");
+    }
+
+    #[test]
+    fn failed_pipeline_contexts_are_no_longer_shared() {
+        gst::init().unwrap();
+        let shared = || SHARED_CONTEXTS.lock().unwrap().iter().map(|c| c.as_ptr()).collect::<Vec<_>>();
+        let have = |context: &gst::Context| gst::message::HaveContext::new(context.clone());
+        let (first_used, second_used) = (UsedContexts::default(), UsedContexts::default());
+
+        // The first pipeline makes the VA display; the second is handed it.
+        let display = gst::Context::new("gst.va.display.handle", true);
+        share_context(&have(&display), &first_used);
+        assert!(shared().contains(&display.as_ptr()));
+        let decoder = gst::ElementFactory::make("fakesink").build().unwrap();
+        let need = gst::message::NeedContext::builder("gst.va.display.handle").src(&decoder).build();
+        share_context(&need, &second_used);
+        assert_eq!(second_used.lock().unwrap().len(), 1, "the second pipeline used the shared display");
+
+        // Other context types are not shared.
+        share_context(&have(&gst::Context::new("gst.gl.app_context", true)), &first_used);
+        assert_eq!(first_used.lock().unwrap().len(), 1);
+
+        // After the second one fails, the next pipeline's display is shared instead.
+        forget_shared_contexts(&second_used);
+        assert!(!shared().contains(&display.as_ptr()));
+        let fresh = gst::Context::new("gst.va.display.handle", true);
+        share_context(&have(&fresh), &UsedContexts::default());
+        assert!(shared().contains(&fresh.as_ptr()));
+        // A pipeline that still held the old display forgets nothing new.
+        forget_shared_contexts(&first_used);
+        assert!(shared().contains(&fresh.as_ptr()));
+        SHARED_CONTEXTS.lock().unwrap().clear();
     }
 
     #[test]
@@ -339,16 +467,29 @@ mod tests {
 
     #[test]
     fn software_choice_ranks_hardware_decoders_out() {
+        use DecoderChoice::*;
         gst::init().unwrap();
-        choose_decoders(DecoderChoice::Software);
+        choose_decoders(DecoderChoices { h264: Software, h265: Software });
         for plugin in ["nvcodec", "va"] {
-            for feature in hardware_decoders(plugin) {
-                assert_eq!(feature.rank(), gst::Rank::NONE, "{}", feature.name());
+            for codec in CODECS {
+                for feature in hardware_decoders(plugin, codec) {
+                    assert_eq!(feature.rank(), gst::Rank::NONE, "{}", feature.name());
+                }
             }
         }
-        choose_decoders(DecoderChoice::Auto);
-        for feature in hardware_decoders("nvcodec") {
+        // Per codec: VA for H.264, software for H.265.
+        choose_decoders(DecoderChoices { h264: Va, h265: Software });
+        for feature in hardware_decoders("va", "h264") {
             assert_eq!(feature.rank(), gst::Rank::PRIMARY + 2, "{}", feature.name());
+        }
+        for feature in hardware_decoders("va", "h265") {
+            assert_eq!(feature.rank(), gst::Rank::NONE, "{}", feature.name());
+        }
+        choose_decoders(DecoderChoices { h264: Auto, h265: Auto });
+        for codec in CODECS {
+            for feature in hardware_decoders("nvcodec", codec) {
+                assert_eq!(feature.rank(), gst::Rank::PRIMARY + 2, "{}", feature.name());
+            }
         }
     }
 }
