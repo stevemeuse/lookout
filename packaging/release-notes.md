@@ -1,3 +1,15 @@
+## What's new in 0.2.0
+
+- **Hardware decoding on Intel and AMD GPUs** through VA-API. Lookout uses
+  NVIDIA's NVDEC first, then VA-API, then software decoding.
+- **`LOOKOUT_HWDEC`** chooses the decoder: `auto` (the default), `nvdec`, `va`
+  or `software`. `LOOKOUT_HWDEC=0` now really turns hardware decoding off.
+- Single view shows which decoder is in use; each stream logs its decoder when
+  Lookout is started from a terminal.
+- VA-API frames go to GTK without a copy when the same GPU decodes and drives
+  the screen (not yet tested on Intel hardware).
+- The packages recommend a VA-API driver.
+
 Lookout is a Linux desktop client for IP cameras: ONVIF discovery, live view
 of one camera or a grid of up to nine with NVIDIA hardware decoding, motion
 alerts, camera settings and pan/tilt/zoom for Reolink cameras.

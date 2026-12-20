@@ -31,6 +31,17 @@
   </provides>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="0.2.0" date="2026-12-19">
+      <description>
+        <p>Hardware decoding on Intel and AMD GPUs.</p>
+        <ul>
+          <li>VA-API decoding on Intel and AMD GPUs, after NVIDIA's NVDEC and before software</li>
+          <li>LOOKOUT_HWDEC chooses the decoder: auto, nvdec, va or software (0 now really turns hardware decoding off)</li>
+          <li>Single view shows which decoder is in use, and each stream logs it</li>
+          <li>Packages recommend a VA-API driver</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.1.0" date="2026-12-19">
       <description>
         <p>First release.</p>

@@ -4,7 +4,7 @@
 %global debug_package %{nil}
 
 Name:           lookout
-Version:        0.1.0
+Version:        0.2.0
 Release:        1%{?dist}
 Summary:        Live view, motion alerts and settings for IP cameras
 License:        MIT
@@ -67,5 +67,10 @@ appstream-util validate-relax --nonet %{buildroot}%{_metainfodir}/io.github.stev
 %{_datadir}/icons/hicolor/scalable/apps/io.github.stevemeuse.Lookout.svg
 
 %changelog
+* Sat Dec 19 2026 Steve Meuse <18747184+stevemeuse@users.noreply.github.com> - 0.2.0-1
+- Hardware decoding on Intel and AMD GPUs through VA-API
+- LOOKOUT_HWDEC chooses the decoder: auto, nvdec, va or software
+- Recommend a VA-API driver
+
 * Sat Dec 19 2026 Steve Meuse <18747184+stevemeuse@users.noreply.github.com> - 0.1.0-1
 - First release
