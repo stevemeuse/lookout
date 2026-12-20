@@ -1,3 +1,10 @@
+lookout (0.2.1-1) noble; urgency=medium
+
+  * Fix a crash when switching cameras while one is connecting.
+  * Log to ~/.local/state/lookout/lookout.log when started without a terminal.
+
+ -- Steve Meuse <18747184+stevemeuse@users.noreply.github.com>  Sat, 19 Dec 2026 20:40:00 +0000
+
 lookout (0.2.0-1) noble; urgency=medium
 
   * Hardware decoding on Intel and AMD GPUs through VA-API.

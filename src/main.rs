@@ -2,6 +2,7 @@ mod camera;
 mod config;
 mod discovery;
 mod https;
+mod logging;
 mod migrate;
 mod onvif;
 mod onvif_events;
@@ -33,6 +34,7 @@ usage: lookout [camera IP | stream URI]
 <camera> is a saved camera's IP address, name or id.
 LOOKOUT_HWDEC picks the video decoder: auto (NVIDIA, then VA-API for Intel
 and AMD, then software), nvdec, va, or software (also 0).
+Started without a terminal, Lookout logs to ~/.local/state/lookout/lookout.log.
 ";
 
 pub const APP_ID: &str = "io.github.stevemeuse.Lookout";
@@ -69,10 +71,13 @@ fn main() -> anyhow::Result<()> {
         _ => {}
     }
 
-    // GTK defaults to a GLES context, which NVDEC cannot share textures with
-    // (CUDA/GL interop needs desktop GL): frames would be copied through
-    // system memory. Ask GTK for desktop GL, before it initializes.
-    // GLX (GDK_DEBUG=gl-glx) crashes with the NVIDIA driver, so stay on EGL.
+    // The window: without a terminal, messages and panics go to the log file.
+    logging::start();
+
+    // Ask GTK for desktop GL rather than GLES, before it initializes (meant
+    // for NVDEC's GL output, which GStreamer 1.24 cannot share with GTK's
+    // EGL context anyway: see video.rs). GLX (GDK_DEBUG=gl-glx) crashes with
+    // the NVIDIA driver, so stay on EGL.
     if std::env::var_os("GDK_DEBUG").is_none() {
         std::env::set_var("GDK_DEBUG", "gl-prefer-gl");
     }

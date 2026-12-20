@@ -31,6 +31,14 @@
   </provides>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="0.2.1" date="2026-12-19">
+      <description>
+        <ul>
+          <li>Fixed a crash when switching cameras while one was still connecting</li>
+          <li>Started from the menu, Lookout now logs to ~/.local/state/lookout/lookout.log</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.2.0" date="2026-12-19">
       <description>
         <p>Hardware decoding on Intel and AMD GPUs.</p>

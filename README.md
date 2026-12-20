@@ -146,6 +146,9 @@ from the camera: they never change its settings.
 - `~/.config/lookout/cameras.toml`: saved cameras (no passwords)
 - `~/.config/lookout/settings.toml`: theme, window size and last view
 - Passwords: the system keyring, schema `io.github.lookout.Camera`
+- `~/.local/state/lookout/lookout.log`: messages and crash reports when Lookout
+  is started from the menu rather than a terminal (moved to `lookout.log.old`
+  past 1 MB)
 
 ## Security notes
 

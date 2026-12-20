@@ -1,3 +1,11 @@
+## What's new in 0.2.1
+
+- **Fixed a crash** (introduced in 0.2.0): switching cameras while one was
+  still connecting could close the window without a message.
+- **Log file**: started from the menu rather than a terminal, Lookout now
+  writes its messages, and the cause of any crash, to
+  `~/.local/state/lookout/lookout.log`.
+
 ## What's new in 0.2.0
 
 - **Hardware decoding on Intel and AMD GPUs** through VA-API. Lookout uses
