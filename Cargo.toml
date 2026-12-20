@@ -14,6 +14,7 @@ categories = ["multimedia::video", "gui"]
 gtk = { package = "gtk4", version = "0.10", features = ["v4_14"] }
 gst = { package = "gstreamer", version = "0.24" }
 gst-video = { package = "gstreamer-video", version = "0.24" }
+gst-app = { package = "gstreamer-app", version = "0.24" }
 # Built in and registered statically: Ubuntu 24.04 / Mint 22 ship no gtk4paintablesink package.
 gst-plugin-gtk4 = { version = "0.14", features = ["gtk_v4_14", "x11glx", "x11egl", "dmabuf"] }
 anyhow = "1"

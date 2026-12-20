@@ -30,6 +30,10 @@ pub struct Settings {
     pub main_stream: bool,
     /// The pan/tilt/zoom/focus panel is shown.
     pub show_controls: bool,
+    /// Volume of a camera's microphone when listening (1.0 = as sent).
+    pub listen_volume: f64,
+    /// Volume of the computer's microphone when talking (1.0 = as recorded).
+    pub talk_volume: f64,
 }
 
 impl Default for Settings {
@@ -45,6 +49,8 @@ impl Default for Settings {
             camera: None,
             main_stream: true,
             show_controls: true,
+            listen_volume: 1.0,
+            talk_volume: 1.0,
         }
     }
 }

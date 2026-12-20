@@ -205,7 +205,7 @@ impl Inner {
 
     fn play(self: &Rc<Self>, resolved: connect::Resolved, generation: u64) {
         let weak = Rc::downgrade(self);
-        let result = Player::new(&resolved.uri, Some(resolved.credentials)).and_then(|mut p| {
+        let result = Player::new(&resolved.uri, Some(resolved.credentials), false).and_then(|mut p| {
             let weak = weak.clone();
             p.play(move |message| {
                 if let Some(inner) = weak.upgrade().filter(|i| i.generation.get() == generation) {

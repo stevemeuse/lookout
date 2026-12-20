@@ -149,6 +149,12 @@ button.lookout-pill:checked, menubutton.lookout-pill > button:checked {{
     color: {REFLECTED_COLOR};
     background-color: {PANEL_BG};
 }}
+/* Talk, while held: the microphone is live. */
+button.lookout-pill.lookout-talking {{
+    border: 2px solid {REC_COLOR};
+    color: {TEXT_COLOR};
+    background-color: {REC_COLOR};
+}}
 button.lookout-pill:disabled, button.lookout-pill:checked:disabled {{
     color: {OFFLINE};
     border: 1px solid {PANEL_BORDER};

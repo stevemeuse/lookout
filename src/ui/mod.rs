@@ -2,6 +2,7 @@
 //! either a grid of all cameras (substreams) or one camera (single view).
 
 mod alerts;
+mod audio_controls;
 mod camera_dialog;
 mod connect;
 mod ptz_panel;
@@ -27,6 +28,7 @@ use crate::secrets;
 use crate::settings::Settings;
 use crate::video::Player;
 use alerts::Alerts;
+use audio_controls::AudioControls;
 use camera_dialog::{Fields, Handle, Options};
 use connect::{ResolveError, StreamCache};
 use ptz_panel::PtzPanel;
@@ -71,6 +73,8 @@ struct State {
     ptz: OnceCell<PtzPanel>,
     /// Status-bar pill showing or hiding `ptz`.
     controls_button: gtk::ToggleButton,
+    /// Listen and Talk, for single-view cameras with audio.
+    audio_controls: OnceCell<AudioControls>,
     /// Shows or hides the camera list, to give the video the whole window.
     sidebar_button: gtk::ToggleButton,
     settings: RefCell<Settings>,
@@ -210,6 +214,7 @@ pub fn build_main_window(app: &gtk::Application, initial: Option<&str>) {
         problems: RefCell::default(),
         theme: OnceCell::new(),
         ptz: OnceCell::new(),
+        audio_controls: OnceCell::new(),
         controls_button: gtk::ToggleButton::builder()
             .label("Controls")
             .active(settings.show_controls)
@@ -232,6 +237,34 @@ pub fn build_main_window(app: &gtk::Application, initial: Option<&str>) {
             }
         })
     });
+    let (listen_volume, talk_volume) = {
+        let s = state.settings.borrow();
+        (s.listen_volume, s.talk_volume)
+    };
+    let audio_controls = AudioControls::new(
+        listen_volume,
+        talk_volume,
+        Box::new({
+            let state = Rc::downgrade(&state);
+            move |listen, talk| {
+                if let Some(state) = state.upgrade() {
+                    state.update_settings(|s| {
+                        s.listen_volume = listen;
+                        s.talk_volume = talk;
+                    });
+                }
+            }
+        }),
+        Box::new({
+            let state = Rc::downgrade(&state);
+            move |message| {
+                if let Some(state) = state.upgrade() {
+                    state.status.set_label(message);
+                }
+            }
+        }),
+    );
+    let _ = state.audio_controls.set(audio_controls);
     let video = gtk::Overlay::builder().child(&state.picture).build();
     video.add_overlay(&ptz.widget);
     let _ = state.ptz.set(ptz);
@@ -251,6 +284,9 @@ pub fn build_main_window(app: &gtk::Application, initial: Option<&str>) {
     status_bar.append(&state.grid_button);
     status_bar.append(&state.main_stream);
     status_bar.append(&state.controls_button);
+    for widget in state.audio_controls.get().expect("set above").widgets() {
+        status_bar.append(&widget);
+    }
     status_bar.append(&state.connection);
 
     let sidebar = Sidebar::new({
@@ -661,6 +697,9 @@ impl State {
         if let Some(ptz) = self.ptz.get() {
             ptz.disconnect();
         }
+        if let Some(audio) = self.audio_controls.get() {
+            audio.detach();
+        }
         // Never leave another camera's frozen frame on screen.
         self.picture.set_paintable(None::<&gdk::Paintable>);
         *self.current.borrow_mut() = current.map(String::from);
@@ -856,7 +895,10 @@ impl State {
         self.show(Look::Busy, &format!("Connecting to {name}…"), "");
 
         let (id, name) = (id.map(String::from), name.to_string());
-        let result = Player::new(uri, credentials).and_then(|mut p| {
+        if uri.starts_with("rtsp://") || uri.starts_with("rtsps://") {
+            self.probe_talking(uri, credentials.clone(), &name);
+        }
+        let result = Player::new(uri, credentials, true).and_then(|mut p| {
             let state = Rc::downgrade(self);
             let (id, name) = (id.clone(), name.clone());
             p.play(move |msg| {
@@ -893,11 +935,59 @@ impl State {
                 if let Some(id) = &id {
                     state.set_problem(id, None);
                 }
+                state.offer_listening();
+                // The audio track may come up after the first frame: look again.
+                let weak = Rc::downgrade(&state);
+                glib::timeout_add_seconds_local_once(3, move || {
+                    if let Some(state) = weak.upgrade().filter(|s| s.generation.get() == generation) {
+                        state.offer_listening();
+                    }
+                });
             }
         });
         self.picture.set_paintable(Some(&player.paintable));
         let old = self.player.borrow_mut().replace(player);
         drop(old);
+    }
+
+    /// Show Listen if the playing stream has audio.
+    fn offer_listening(&self) {
+        // try_borrow: the player may be being replaced right now.
+        let audio = self.player.try_borrow().ok().and_then(|p| p.as_ref().and_then(|p| p.audio.clone()));
+        if let (Some(audio), Some(controls)) = (audio, self.audio_controls.get()) {
+            controls.offer_listening(audio);
+        }
+    }
+
+    /// Show Talk if the camera at `uri` has an audio back-channel.
+    fn probe_talking(self: &Rc<Self>, uri: &str, credentials: Option<Credentials>, name: &str) {
+        let generation = self.generation.get();
+        let (state, uri, name) = (Rc::downgrade(self), uri.to_string(), name.to_string());
+        glib::spawn_future_local(async move {
+            // The doorbell refuses connections beyond a few at a time:
+            // a failed probe is tried again.
+            for attempt in 1..=3 {
+                let result = crate::audio::probe_backchannel(&uri, credentials.clone()).await;
+                let Some(state) = state.upgrade().filter(|s| s.generation.get() == generation) else {
+                    return;
+                };
+                match result {
+                    Ok(Some(format)) => {
+                        if let Some(controls) = state.audio_controls.get() {
+                            let target = audio_controls::TalkTarget { uri, credentials, format };
+                            controls.offer_talking(&name, target);
+                        }
+                        return;
+                    }
+                    Ok(None) => return, // No back-channel.
+                    Err(err) => {
+                        eprintln!("lookout: {name}: checking for two-way audio failed ({attempt}/3): {err:#}")
+                    }
+                }
+                drop(state);
+                glib::timeout_future_seconds(5).await;
+            }
+        });
     }
 
     // ---- Adding, editing and removing cameras ----

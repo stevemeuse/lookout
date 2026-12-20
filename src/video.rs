@@ -21,10 +21,13 @@
 //! `share_context`): with one CUDA context per pipeline, a 9-camera grid used
 //! about 180 MB of GPU memory per camera.
 
+use std::sync::Arc;
+
 use anyhow::{anyhow, Context, Result};
 use gst::prelude::*;
 use gtk::{gdk, glib};
 
+use crate::audio::StreamAudio;
 use crate::camera::Credentials;
 
 /// RTSP jitter buffer, in milliseconds. Low for live viewing on a LAN.
@@ -244,12 +247,18 @@ impl DecoderInfo {
 pub struct Player {
     pipeline: gst::Pipeline,
     pub paintable: gdk::Paintable,
+    /// Listening to the camera (single view only).
+    pub audio: Option<Arc<StreamAudio>>,
     bus_watch: Option<gst::bus::BusWatchGuard>,
     used_contexts: UsedContexts,
 }
 
 impl Player {
-    pub fn new(uri: &str, credentials: Option<Credentials>) -> Result<Self> {
+    /// `with_audio`: offer the camera's microphone for listening (single
+    /// view). Without, audio is discarded. Talking uses its own session
+    /// (see `audio`).
+    pub fn new(uri: &str, credentials: Option<Credentials>, with_audio: bool) -> Result<Self> {
+        let audio = with_audio.then(|| Arc::new(StreamAudio::default()));
         let gtksink = gst::ElementFactory::make("gtk4paintablesink")
             .build()
             .context("gtk4paintablesink is not available")?;
@@ -278,14 +287,24 @@ impl Player {
         // uridecodebin3 creates its pads once the streams are known.
         let sink_weak = sink.downgrade();
         let pipeline_weak = pipeline.downgrade();
+        let pad_audio = audio.clone();
         decodebin.connect_pad_added(move |_, pad| {
             let (Some(sink), Some(pipeline)) = (sink_weak.upgrade(), pipeline_weak.upgrade()) else { return };
-            let is_video = pad
-                .current_caps()
-                .or_else(|| Some(pad.query_caps(None)))
-                .and_then(|caps| caps.structure(0).map(|s| s.name().starts_with("video/")))
-                .unwrap_or(false)
-                || pad.name().starts_with("video");
+            let media = |prefix: &str| {
+                pad.current_caps()
+                    .or_else(|| Some(pad.query_caps(None)))
+                    .and_then(|caps| caps.structure(0).map(|s| s.name().starts_with(prefix)))
+                    .unwrap_or(false)
+                    || pad.name().starts_with(prefix.trim_end_matches('/'))
+            };
+            let is_video = media("video/");
+            if !is_video && media("audio/") {
+                if let Some(audio) = &pad_audio {
+                    if audio.add_listener(&pipeline, pad) {
+                        return;
+                    }
+                }
+            }
             let sink_pad = sink.static_pad("sink").expect("sink has a sink pad");
             if is_video && !sink_pad.is_linked() {
                 if let Err(err) = pad.link(&sink_pad) {
@@ -299,7 +318,7 @@ impl Player {
             }
         });
 
-        Ok(Self { pipeline, paintable, bus_watch: None, used_contexts: Default::default() })
+        Ok(Self { pipeline, paintable, audio, bus_watch: None, used_contexts: Default::default() })
     }
 
     /// Start playing. `on_error` is called on the GTK main thread with a
@@ -399,7 +418,8 @@ fn discard(pipeline: &gst::Pipeline, pad: &gst::Pad) {
     }
 }
 
-fn configure_rtsp_source(source: &gst::Element, credentials: Option<&Credentials>) {
+/// Latency, TCP and login for an rtspsrc (other sources are left alone).
+pub(crate) fn configure_rtsp_source(source: &gst::Element, credentials: Option<&Credentials>) {
     if source.factory().map(|f| f.name()) != Some("rtspsrc".into()) {
         return;
     }

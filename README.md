@@ -34,6 +34,11 @@ CC BY), not real feeds. Authors and licences: [screenshot credits](docs/screensh
   saturation, sharpness, IR cut filter).
 - **Pan/tilt/zoom/focus**: on Reolink cameras that have them, including
   presets.
+- **Listen and talk**: in single view, **Listen** plays the camera's
+  microphone, and holding **Talk** speaks through its speaker, on cameras with
+  an ONVIF audio back-channel (tested on the Reolink Video Doorbell). Listening
+  pauses while you talk, so the camera does not echo you back. Volumes are in
+  the speaker menu next to them.
 - **Camera names**: uses the name set on each camera, unless you renamed it in
   Lookout.
 - **Credentials**: passwords are stored in the system keyring (Secret Service),
@@ -164,7 +169,7 @@ from the camera: they never change its settings.
 ## Not done yet
 
 - Playing back clips stored on a camera's SD card
-- Doorbell rings (Reolink sends these over its own protocol) and two-way audio
+- Doorbell rings (Reolink sends these over its own protocol)
 
 ## License
 

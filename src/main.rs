@@ -1,3 +1,4 @@
+mod audio;
 mod camera;
 mod config;
 mod discovery;
