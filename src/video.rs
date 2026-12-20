@@ -6,9 +6,11 @@
 //! `choose_decoders`).
 //!
 //! How frames reach GTK (logged per stream, see `Player::decoder`):
-//! - VA-API: as DMA-BUF (gst-plugin-gtk4's `dmabuf` feature) when GTK's display
-//!   can import the decoder's layout (DRM modifier), i.e. when the same GPU
-//!   decodes and drives the screen; otherwise copied through system memory.
+//! - VA-API: through system memory by default. With `LOOKOUT_DMABUF=1`, as
+//!   DMA-BUF (gst-plugin-gtk4's `dmabuf` feature) when GTK's display can import
+//!   the decoder's layout (DRM modifier), i.e. when the same GPU decodes and
+//!   drives the screen; but GTK 4.14 shows those NV12 frames red on Intel
+//!   (see `gdk_debug`).
 //! - NVDEC and software: system memory. Any GStreamer GL element (NVDEC's GL
 //!   output, glupload, glcolorconvert, glsinkbin) needs a GL context shared
 //!   with GTK's, and GStreamer 1.24 cannot share with GTK 4.14's config-less
@@ -34,6 +36,41 @@ const SHARED_CONTEXT_TYPES: [&str; 2] = ["gst.cuda.context", "gst.va.display.han
 
 /// The first context of each shared type any pipeline created, handed to all later ones.
 static SHARED_CONTEXTS: std::sync::Mutex<Vec<gst::Context>> = std::sync::Mutex::new(Vec::new());
+
+/// `LOOKOUT_DMABUF`: `1` lets VA-API frames reach GTK as DMA-BUF; unset or
+/// `0` (the default) copies them through system memory.
+pub fn dmabuf_from_env() -> Result<bool> {
+    let value = std::env::var("LOOKOUT_DMABUF").unwrap_or_default();
+    match value.trim().to_ascii_lowercase().as_str() {
+        "1" | "on" | "yes" | "true" => Ok(true),
+        "" | "0" | "off" | "no" | "false" => Ok(false),
+        other => Err(anyhow!("LOOKOUT_DMABUF={other}: use 1 or 0")),
+    }
+}
+
+/// The `GDK_DEBUG` value to start GTK with, from the user's (if any).
+///
+/// - `gl-prefer-gl` (desktop GL rather than GLES) only when the user set
+///   nothing. It was meant for NVDEC's GL output, which GStreamer 1.24 cannot
+///   share with GTK's EGL context anyway. GLX (`gl-glx`) crashes with the
+///   NVIDIA driver, so stay on EGL.
+/// - `dmabuf-disable` unless `dmabuf`, even when the user set other flags.
+///   GTK 4.14 offers NV12 DMA-BUF whenever Vulkan can import it, but its GL
+///   renderer then imports the frame as a GL_TEXTURE_2D and shows only the luma
+///   plane: every tile red (Iris Xe, Mesa 25.2.8, 2026-12-20; EGL itself does
+///   not list NV12). GTK's API does not say which renderer can import what,
+///   so this cannot be detected. Copying through system memory cost 40 CPU-s
+///   instead of 31 for a 6-camera grid over 4 minutes.
+pub fn gdk_debug(user: Option<&str>, dmabuf: bool) -> String {
+    let mut flags: Vec<&str> = match user {
+        Some(value) => value.split([',', ' ', ':', ';']).filter(|f| !f.is_empty()).collect(),
+        None => vec!["gl-prefer-gl"],
+    };
+    if !dmabuf && !flags.contains(&"dmabuf-disable") && !flags.contains(&"all") {
+        flags.push("dmabuf-disable");
+    }
+    flags.join(",")
+}
 
 /// The shared contexts one pipeline uses, so they can be forgotten if it fails.
 type UsedContexts = std::sync::Arc<std::sync::Mutex<Vec<gst::Context>>>;
@@ -454,6 +491,33 @@ mod tests {
         forget_shared_contexts(&first_used);
         assert!(shared().contains(&fresh.as_ptr()));
         SHARED_CONTEXTS.lock().unwrap().clear();
+    }
+
+    #[test]
+    fn gdk_debug_turns_dmabuf_off_unless_asked() {
+        assert_eq!(gdk_debug(None, false), "gl-prefer-gl,dmabuf-disable");
+        assert_eq!(gdk_debug(None, true), "gl-prefer-gl");
+        // The user's flags are kept; DMA-BUF stays off unless asked for.
+        assert_eq!(gdk_debug(Some("opengl"), false), "opengl,dmabuf-disable");
+        assert_eq!(gdk_debug(Some("opengl,dmabuf"), true), "opengl,dmabuf");
+        assert_eq!(gdk_debug(Some("gl-prefer-gl,dmabuf-disable"), false), "gl-prefer-gl,dmabuf-disable");
+        assert_eq!(gdk_debug(Some("gl-prefer-gl,dmabuf-disable"), true), "gl-prefer-gl,dmabuf-disable");
+        assert_eq!(gdk_debug(Some(""), false), "dmabuf-disable");
+    }
+
+    #[test]
+    fn dmabuf_from_env_parses() {
+        let read = |value: &str| {
+            std::env::set_var("LOOKOUT_DMABUF", value);
+            let result = dmabuf_from_env();
+            std::env::remove_var("LOOKOUT_DMABUF");
+            result
+        };
+        assert!(!read("").unwrap());
+        assert!(!read("0").unwrap());
+        assert!(read("1").unwrap());
+        assert!(read("On").unwrap());
+        assert!(read("maybe").is_err());
     }
 
     #[test]

@@ -36,6 +36,8 @@ LOOKOUT_HWDEC picks the video decoder: auto (NVIDIA, then VA-API for Intel
 and AMD, then software), nvdec, va, or software (also 0).
 LOOKOUT_HWDEC_H264 and LOOKOUT_HWDEC_H265 override it for one codec, e.g.
 LOOKOUT_HWDEC_H265=software.
+LOOKOUT_DMABUF=1 hands VA-API frames to GTK as DMA-BUF (off by default: GTK
+4.14 shows NV12 DMA-BUFs red on Intel graphics).
 Started without a terminal, Lookout logs to ~/.local/state/lookout/lookout.log.
 ";
 
@@ -76,13 +78,10 @@ fn main() -> anyhow::Result<()> {
     // The window: without a terminal, messages and panics go to the log file.
     logging::start();
 
-    // Ask GTK for desktop GL rather than GLES, before it initializes (meant
-    // for NVDEC's GL output, which GStreamer 1.24 cannot share with GTK's
-    // EGL context anyway: see video.rs). GLX (GDK_DEBUG=gl-glx) crashes with
-    // the NVIDIA driver, so stay on EGL.
-    if std::env::var_os("GDK_DEBUG").is_none() {
-        std::env::set_var("GDK_DEBUG", "gl-prefer-gl");
-    }
+    // GTK flags, before it initializes: desktop GL rather than GLES, and no
+    // DMA-BUF unless LOOKOUT_DMABUF=1 (see `video::gdk_debug`).
+    let gdk_debug = std::env::var("GDK_DEBUG").ok();
+    std::env::set_var("GDK_DEBUG", video::gdk_debug(gdk_debug.as_deref(), video::dmabuf_from_env()?));
 
     gst::init()?;
     gstgtk4::plugin_register_static()?;
