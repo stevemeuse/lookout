@@ -1,3 +1,19 @@
+## What's new in 0.2.2
+
+- **Fixed red video on Intel graphics.** GTK 4.14 showed hardware-decoded
+  frames handed over as DMA-BUF in red only. Frames now go to GTK through
+  system memory, which costs little CPU. `LOOKOUT_DMABUF=1` turns DMA-BUF
+  back on, for testing on other hardware.
+- **Decoder per codec**: `LOOKOUT_HWDEC_H264` and `LOOKOUT_HWDEC_H265`
+  override `LOOKOUT_HWDEC` for one codec.
+- **Recovery after a GPU hang**: one hang used to break every stream until
+  Lookout was restarted; now the next connection starts afresh.
+- **Intel graphics on Ubuntu 24.04 / Mint 22**: the stock intel-media-va-driver
+  (24.1.0) hangs the GPU when decoding H.265, which 4K cameras use for their
+  main stream. A newer driver fixes it (26.4.3 tested, from the
+  `ppa:kobuk-team/intel-graphics` PPA). With the stock driver, start Lookout
+  with `LOOKOUT_HWDEC_H265=software` or leave Main stream off.
+
 ## What's new in 0.2.1
 
 - **Fixed a crash** (introduced in 0.2.0): switching cameras while one was
