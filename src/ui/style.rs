@@ -96,6 +96,10 @@ pub fn css() -> String {
 .lookout-canvas popover > arrow {{ background-color: {SPACE_COLOR}; border-color: {PANEL_BORDER}; }}
 .lookout-canvas popover button {{ color: {TEXT_COLOR}; }}
 .lookout-canvas popover button:hover {{ background-color: {PANEL_HOVER}; }}
+/* A menu's hidden scrollbar still sets its minimum height: with themes whose
+   slider is at least 40px tall (Mint-Y), a one-item menu (Help) gets an empty
+   gap below the item. Menus here never scroll. */
+popover.menu scrollbar slider {{ min-height: 0; min-width: 0; }}
 .lookout-view {{ background-color: {BG_COLOR}; }}
 .lookout-grid {{ background-color: {SPACE_COLOR}; }}
 .lookout-tile {{ background-color: {BG_COLOR}; }}
