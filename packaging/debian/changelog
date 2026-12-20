@@ -1,3 +1,9 @@
+lookout (0.2.4-1) noble; urgency=medium
+
+  * Help menu: no empty gap below About.
+
+ -- Steve Meuse <18747184+stevemeuse@users.noreply.github.com>  Sun, 20 Dec 2026 18:00:00 +0000
+
 lookout (0.2.3-1) noble; urgency=medium
 
   * Listen to a camera's microphone and talk through its speaker in single

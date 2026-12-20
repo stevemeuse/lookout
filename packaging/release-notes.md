@@ -1,3 +1,8 @@
+## What's new in 0.2.4
+
+- **Fixed** an empty gap below "About Lookout" in the Help menu, seen with
+  themes such as Mint-Y.
+
 ## What's new in 0.2.3
 
 - **Listen**: in single view, plays the camera's microphone.

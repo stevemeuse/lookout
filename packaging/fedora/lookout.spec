@@ -4,7 +4,7 @@
 %global debug_package %{nil}
 
 Name:           lookout
-Version:        0.2.3
+Version:        0.2.4
 Release:        1%{?dist}
 Summary:        Live view, motion alerts and settings for IP cameras
 License:        MIT
@@ -67,6 +67,9 @@ appstream-util validate-relax --nonet %{buildroot}%{_metainfodir}/io.github.stev
 %{_datadir}/icons/hicolor/scalable/apps/io.github.stevemeuse.Lookout.svg
 
 %changelog
+* Sun Dec 20 2026 Steve Meuse <18747184+stevemeuse@users.noreply.github.com> - 0.2.4-1
+- Help menu: no empty gap below About
+
 * Sun Dec 20 2026 Steve Meuse <18747184+stevemeuse@users.noreply.github.com> - 0.2.3-1
 - Listen to a camera's microphone and talk through its speaker in single view
 
