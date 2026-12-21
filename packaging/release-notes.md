@@ -79,8 +79,9 @@
 - The packages recommend a VA-API driver.
 
 Lookout is a Linux desktop client for IP cameras: ONVIF discovery, live view
-of one camera or a grid of up to nine with NVIDIA hardware decoding, motion
-alerts, camera settings and pan/tilt/zoom for Reolink cameras.
+of one camera or a grid (layouts up to 4×4, pages, custom views) with hardware
+decoding on NVIDIA, Intel and AMD GPUs, motion alerts, two-way audio,
+snapshots, camera settings and pan/tilt/zoom for Reolink cameras.
 
 ## Install
 

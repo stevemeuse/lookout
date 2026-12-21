@@ -39,8 +39,9 @@ Recommends:     libva-intel-media-driver
 
 %description
 Lookout is a Linux desktop client for IP cameras: ONVIF discovery, live view
-of one camera or a grid of up to nine with hardware video decoding on NVIDIA
-(NVDEC), Intel and AMD (VA-API) GPUs, motion alerts, camera settings and pan/tilt/zoom for Reolink cameras.
+of one camera or a grid (layouts up to 4x4, pages, custom views) with hardware
+video decoding on NVIDIA (NVDEC), Intel and AMD (VA-API) GPUs, motion alerts,
+two-way audio, snapshots, camera settings and pan/tilt/zoom for Reolink cameras.
 
 %prep
 %autosetup -n lookout-%{version}

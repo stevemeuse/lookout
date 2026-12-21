@@ -2,9 +2,9 @@
 
 [![CI](https://github.com/stevemeuse/lookout/actions/workflows/ci.yml/badge.svg)](https://github.com/stevemeuse/lookout/actions/workflows/ci.yml)
 
-A Linux desktop client for IP cameras: live view of one camera or a grid of
-up to nine, ONVIF discovery, motion alerts, camera settings, and pan/tilt/zoom
-controls. Built with Rust, GTK4 and GStreamer, with hardware video decoding on
+A Linux desktop client for IP cameras: live view of one camera or a grid
+(layouts up to 4×4, with pages and custom views), ONVIF discovery, motion
+alerts, two-way audio, snapshots, camera settings, and pan/tilt/zoom controls. Built with Rust, GTK4 and GStreamer, with hardware video decoding on
 NVIDIA, Intel and AMD GPUs.
 
 Lookout started with Reolink cameras and doorbells and works with other ONVIF

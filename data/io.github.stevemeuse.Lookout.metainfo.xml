@@ -11,12 +11,15 @@
   <description>
     <p>
       Lookout is a Linux desktop client for IP cameras. It finds ONVIF cameras
-      on the local network and shows one camera or a grid of up to nine, with
+      on the local network and shows one camera or a grid of them, with
       hardware video decoding on NVIDIA (NVDEC), Intel and AMD (VA-API) GPUs.
     </p>
     <ul>
       <li>ONVIF discovery that follows cameras across IP address changes</li>
       <li>Single and grid views, substreams in the grid and the main stream in single view</li>
+      <li>Grid layouts from 1×2 to 4×4 with pages, and custom views you fill by dragging cameras in</li>
+      <li>Fullscreen, and full-resolution snapshots</li>
+      <li>Two-way audio on cameras and doorbells with an ONVIF audio back-channel</li>
       <li>Motion alerts with desktop notifications</li>
       <li>Camera settings through Reolink's web API, or ONVIF image settings</li>
       <li>Pan, tilt, zoom, focus and presets on Reolink cameras</li>
