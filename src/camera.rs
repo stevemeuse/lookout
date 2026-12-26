@@ -44,14 +44,22 @@ pub struct SavedCamera {
     /// a name the camera gave from one the user chose.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub camera_name: Option<String>,
+    /// Which lens to show, from 0, on cameras with several (the OMVI 3i has
+    /// a fixed panorama and a pan/tilt lens). Also the web API's channel.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub lens: usize,
+}
+
+fn is_zero(n: &usize) -> bool {
+    *n == 0
 }
 
 impl SavedCamera {
     /// Same camera, reached the same way: a running stream or event
     /// subscription for it is still valid (a new name does not matter).
     pub fn same_connection(&self, other: &SavedCamera) -> bool {
-        (&self.id, &self.host, &self.username, &self.device_url, &self.rtsp_url)
-            == (&other.id, &other.host, &other.username, &other.device_url, &other.rtsp_url)
+        (&self.id, &self.host, &self.username, &self.device_url, &self.rtsp_url, self.lens)
+            == (&other.id, &other.host, &other.username, &other.device_url, &other.rtsp_url, other.lens)
     }
 
     /// Take the name the camera reports for itself, unless the user named
@@ -106,6 +114,7 @@ mod tests {
             tls_fingerprint: None,
             alerts: false,
             camera_name: None,
+            lens: 0,
         }
     }
 

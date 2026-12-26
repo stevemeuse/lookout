@@ -132,13 +132,27 @@ fn print_probe() -> anyhow::Result<()> {
     let target = args
         .next()
         .ok_or_else(|| anyhow::anyhow!("usage: lookout --probe <IP or device service URL> [user]"))?;
-    let credentials = camera::Credentials {
-        username: args.next().unwrap_or_else(|| "admin".into()),
-        password: std::env::var("LOOKOUT_PASSWORD").unwrap_or_default(),
+    let user = args.next();
+    let password = std::env::var("LOOKOUT_PASSWORD").ok();
+    // Without a login given: a saved camera's own, by IP, name or id.
+    let (url, credentials) = match saved_camera(&target) {
+        Ok((camera, credentials)) if user.is_none() && password.is_none() => {
+            (camera.onvif_url(), credentials)
+        }
+        _ => {
+            // A bare IP is assumed to be a Reolink camera (ONVIF on port 8000).
+            let url = if target.contains("://") {
+                target
+            } else {
+                format!("http://{target}:8000/onvif/device_service")
+            };
+            let credentials = camera::Credentials {
+                username: user.unwrap_or_else(|| "admin".into()),
+                password: password.unwrap_or_default(),
+            };
+            (url, credentials)
+        }
     };
-    // A bare IP is assumed to be a Reolink camera (ONVIF on port 8000).
-    let url =
-        if target.contains("://") { target } else { format!("http://{target}:8000/onvif/device_service") };
     let streams = onvif::get_streams(&url, &credentials)?;
     let i = &streams.info;
     println!("{} {}  firmware {}  serial {}", i.manufacturer, i.model, i.firmware, i.serial);
@@ -146,7 +160,15 @@ fn print_probe() -> anyhow::Result<()> {
         println!("name set on the camera: {name}");
     }
     for p in &streams.profiles {
-        println!("  {:<12} {:>4}x{:<4} {:<5} {}", p.name, p.width, p.height, p.encoding, p.uri);
+        println!(
+            "  lens {} {:<12} {:>4}x{:<4} {:<5} {}",
+            p.lens + 1,
+            p.name,
+            p.width,
+            p.height,
+            p.encoding,
+            p.uri
+        );
     }
     Ok(())
 }

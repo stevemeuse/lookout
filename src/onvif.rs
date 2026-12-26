@@ -59,6 +59,8 @@ pub struct StreamProfile {
     pub width: u32,
     pub height: u32,
     pub uri: String,
+    /// The lens (ONVIF video source) it shows, from 0.
+    pub lens: usize,
 }
 
 #[derive(Debug, Clone)]
@@ -68,12 +70,19 @@ pub struct CameraStreams {
 }
 
 impl CameraStreams {
-    /// Main = the highest resolution profile, Sub = the lowest.
-    pub fn stream(&self, kind: StreamKind) -> Option<&StreamProfile> {
+    /// How many lenses the camera has.
+    pub fn lenses(&self) -> usize {
+        self.profiles.iter().map(|p| p.lens + 1).max().unwrap_or(0)
+    }
+
+    /// Main = the lens's highest resolution profile, Sub = its lowest.
+    pub fn stream(&self, lens: usize, kind: StreamKind) -> Option<&StreamProfile> {
         let pixels = |p: &&StreamProfile| u64::from(p.width) * u64::from(p.height);
+        let lens = lens.min(self.lenses().saturating_sub(1));
+        let profiles = self.profiles.iter().filter(|p| p.lens == lens);
         match kind {
-            StreamKind::Main => self.profiles.iter().max_by_key(pixels),
-            StreamKind::Sub => self.profiles.iter().min_by_key(pixels),
+            StreamKind::Main => profiles.max_by_key(pixels),
+            StreamKind::Sub => profiles.min_by_key(pixels),
         }
     }
 }
@@ -316,6 +325,8 @@ fn parse_scopes(xml: &str) -> (Option<String>, Option<String>) {
 /// Video profiles, without their URIs (those need one call each).
 fn parse_profiles(xml: &str) -> Result<Vec<StreamProfile>> {
     let doc = parse(xml)?;
+    // Lenses are numbered as their video sources first appear.
+    let mut sources: Vec<String> = Vec::new();
     Ok(doc
         .descendants()
         .filter(|n| n.tag_name().name() == "Profiles")
@@ -324,13 +335,20 @@ fn parse_profiles(xml: &str) -> Result<Vec<StreamProfile>> {
             let encoder = child(p, "VideoEncoderConfiguration")?;
             let dimension =
                 |name| text_at(encoder, &["Resolution", name]).and_then(|t| t.parse::<u32>().ok());
+            let (width, height) = (dimension("Width")?, dimension("Height")?);
+            let source = text_at(p, &["VideoSourceConfiguration", "SourceToken"]).unwrap_or_default();
+            let lens = sources.iter().position(|s| *s == source).unwrap_or_else(|| {
+                sources.push(source);
+                sources.len() - 1
+            });
             Some(StreamProfile {
                 name: text_at(p, &["Name"]).unwrap_or_else(|| token.clone()),
                 token,
                 encoding: text_at(encoder, &["Encoding"]).unwrap_or_default(),
-                width: dimension("Width")?,
-                height: dimension("Height")?,
+                width,
+                height,
                 uri: String::new(),
+                lens,
             })
         })
         .collect())
@@ -462,9 +480,35 @@ mod tests {
         let profiles = parse_profiles(xml).unwrap();
         assert_eq!(profiles.len(), 2, "the audio-only profile is skipped");
         let streams = CameraStreams { info: DeviceInfo::default(), profiles };
-        assert_eq!(streams.stream(StreamKind::Main).unwrap().token, "000");
-        assert_eq!(streams.stream(StreamKind::Sub).unwrap().token, "001");
-        assert_eq!(streams.stream(StreamKind::Main).unwrap().width, 3840);
+        assert_eq!(streams.stream(0, StreamKind::Main).unwrap().token, "000");
+        assert_eq!(streams.stream(0, StreamKind::Sub).unwrap().token, "001");
+        assert_eq!(streams.stream(0, StreamKind::Main).unwrap().width, 3840);
+    }
+
+    #[test]
+    fn main_and_sub_come_from_the_same_lens() {
+        // The OMVI 3i PoE: a panorama and a pan/tilt lens. The most pixels
+        // are the panorama's, the fewest the other lens's.
+        let profile = |token: &str, source: &str, w: u32, h: u32| {
+            format!(
+                r#"<Profiles token="{token}"><Name>{token}</Name><VideoSourceConfiguration><SourceToken>{source}</SourceToken></VideoSourceConfiguration><VideoEncoderConfiguration><Encoding>H264</Encoding><Resolution><Width>{w}</Width><Height>{h}</Height></Resolution></VideoEncoderConfiguration></Profiles>"#
+            )
+        };
+        let xml = format!(
+            "<r>{}{}{}{}</r>",
+            profile("wide-main", "a", 5120, 1920),
+            profile("wide-sub", "a", 1920, 720),
+            profile("pt-main", "b", 3840, 2160),
+            profile("pt-sub", "b", 896, 512)
+        );
+        let streams = CameraStreams { info: DeviceInfo::default(), profiles: parse_profiles(&xml).unwrap() };
+        assert_eq!(streams.lenses(), 2);
+        let token = |lens, kind| streams.stream(lens, kind).unwrap().token.as_str();
+        assert_eq!(token(0, StreamKind::Main), "wide-main");
+        assert_eq!(token(0, StreamKind::Sub), "wide-sub");
+        assert_eq!(token(1, StreamKind::Main), "pt-main");
+        assert_eq!(token(1, StreamKind::Sub), "pt-sub");
+        assert_eq!(token(7, StreamKind::Sub), "pt-sub", "a lens it does not have: the last one");
     }
 
     #[test]

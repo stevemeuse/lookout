@@ -87,6 +87,8 @@ struct State {
     ptz: OnceCell<PtzPanel>,
     /// Status-bar pill showing or hiding `ptz`.
     controls_button: gtk::ToggleButton,
+    /// Switches between the lenses of a camera with several.
+    lens_button: gtk::Button,
     /// Saves the single view's frame as a PNG (Ctrl+S).
     snapshot_button: gtk::Button,
     /// Listen and Talk, for single-view cameras with audio.
@@ -257,6 +259,11 @@ pub fn build_main_window(app: &gtk::Application, initial: Option<&str>) {
             .tooltip_text("Pan, tilt, zoom and focus")
             .css_classes(["lookout-pill"])
             .build(),
+        lens_button: gtk::Button::builder()
+            .tooltip_text("Show this camera's next lens, here and in the grid")
+            .css_classes(["lookout-pill"])
+            .visible(false)
+            .build(),
         snapshot_button: gtk::Button::builder()
             .icon_name("camera-photo-symbolic")
             .tooltip_text("Save a snapshot to Pictures/Lookout (Ctrl+S)")
@@ -329,6 +336,7 @@ pub fn build_main_window(app: &gtk::Application, initial: Option<&str>) {
     status_bar.append(&state.page_next);
     status_bar.append(&state.grid_button);
     status_bar.append(&state.main_stream);
+    status_bar.append(&state.lens_button);
     status_bar.append(&state.controls_button);
     status_bar.append(&state.snapshot_button);
     for widget in state.audio_controls.get().expect("set above").widgets() {
@@ -405,6 +413,14 @@ pub fn build_main_window(app: &gtk::Application, initial: Option<&str>) {
         }
     });
     add_actions(&state, app);
+    state.lens_button.connect_clicked({
+        let state = Rc::downgrade(&state);
+        move |_| {
+            if let Some(state) = state.upgrade() {
+                state.next_lens();
+            }
+        }
+    });
     window.connect_close_request({
         let state = Rc::downgrade(&state);
         let paned = paned.clone();
@@ -840,6 +856,7 @@ impl State {
         if let Some(audio) = self.audio_controls.get() {
             audio.detach();
         }
+        self.lens_button.set_visible(false);
         // Never leave another camera's frozen frame on screen.
         self.picture.set_paintable(None::<&gdk::Paintable>);
         *self.current.borrow_mut() = current.map(String::from);
@@ -867,6 +884,7 @@ impl State {
                     if let Some(ptz) = state.ptz.get() {
                         ptz.connect(&camera, r.credentials.clone());
                     }
+                    state.update_lens_button(&camera);
                     state.play(&r.uri, &r.description, Some(r.credentials), id, name)
                 }
                 Err(ResolveError::NoPassword) => {
@@ -882,6 +900,30 @@ impl State {
                 Err(ResolveError::Other(message)) => state.show_error(id, name, &message),
             }
         });
+    }
+
+    /// How many lenses `id` has, once it has said so.
+    fn lenses(&self, id: &str) -> usize {
+        self.streams.borrow().get(id).map_or(1, CameraStreams::lenses)
+    }
+
+    fn update_lens_button(&self, camera: &SavedCamera) {
+        let lenses = self.lenses(&camera.id);
+        self.lens_button.set_visible(lenses > 1);
+        self.lens_button.set_label(&format!("Lens {} of {lenses}", camera.lens.min(lenses - 1) + 1));
+    }
+
+    /// Show the current camera's next lens, and keep it for the grid too.
+    fn next_lens(self: &Rc<Self>) {
+        let current = self.current.borrow().clone();
+        let Some(camera) = current.and_then(|id| self.camera(&id)) else { return };
+        let lens = (camera.lens + 1) % self.lenses(&camera.id).max(1);
+        let id = camera.id.clone();
+        self.config.borrow_mut().upsert(SavedCamera { lens, ..camera });
+        if self.save_config() {
+            self.rebuild_grid(None); // Its tile changes lens too.
+            self.open(&id);
+        }
     }
 
     // ---- Grid and single view ----
@@ -1428,6 +1470,7 @@ impl State {
                 tls_fingerprint: None,
                 alerts: false,
                 camera_name: None,
+                lens: 0,
             };
             state.save_camera(camera, Some(fields.password), handle);
         });
@@ -1488,6 +1531,7 @@ impl State {
                     // Same host: keep its remembered certificate.
                     if updated.host == camera.host {
                         updated.tls_fingerprint = camera.tls_fingerprint.clone();
+                        updated.lens = camera.lens;
                     }
                     updated.alerts = camera.alerts;
                     updated.camera_name = camera.camera_name.clone();
@@ -2034,6 +2078,7 @@ fn camera_from_fields(id: String, fields: Fields) -> Result<(SavedCamera, Option
         tls_fingerprint: None,
         alerts: false,
         camera_name: None,
+        lens: 0,
     };
     Ok((camera, password))
 }

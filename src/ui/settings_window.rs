@@ -165,8 +165,13 @@ fn load_reolink(camera: &SavedCamera) -> Result<(Vec<(&'static SectionDef, Reply
     let mut sections = Vec::new();
     for def in &SECTIONS {
         // Not every model has every section (e.g. no IR lights).
-        match session.get(def.get, json!({"channel": 0}), true) {
-            Ok(reply) => sections.push((def, reply)),
+        match session.get(def.get, json!({"channel": camera.lens}), true) {
+            Ok(mut reply) => {
+                if let Some(range) = reply.range.as_mut() {
+                    keep_lens_encodings(range, camera.lens);
+                }
+                sections.push((def, reply));
+            }
             Err(err) => eprintln!("lookout: {}: {} not available: {err:#}", camera.name, def.get),
         }
     }
@@ -323,7 +328,7 @@ fn build_page(
         let changes: Vec<(&'static str, Value)> = sections
             .iter()
             .filter(|s| s.changed())
-            .map(|s| (s.def.set, set_param(s.def.key, &s.edited.borrow())))
+            .map(|s| (s.def.set, set_param(s.def.key, &s.edited.borrow(), camera.lens)))
             .collect();
         if changes.is_empty() {
             status.set_label("Nothing changed.");
@@ -478,10 +483,10 @@ fn button_row(window: &gtk::Window) -> (gtk::Box, gtk::Label, gtk::Button) {
 
 /// The Set command's parameter: the edited object under its key, with the
 /// channel, and without read-only fields that could contradict a change.
-fn set_param(key: &str, edited: &Value) -> Value {
+fn set_param(key: &str, edited: &Value, channel: usize) -> Value {
     let mut object = edited.clone();
     if let Some(map) = object.as_object_mut() {
-        map.insert("channel".into(), json!(0));
+        map.insert("channel".into(), json!(channel));
         if key == "Enc" {
             for stream in ["mainStream", "subStream"] {
                 if let Some(s) = map.get_mut(stream).and_then(Value::as_object_mut) {
@@ -494,6 +499,14 @@ fn set_param(key: &str, edited: &Value) -> Value {
         }
     }
     json!({ key: object })
+}
+
+/// Cameras with several lenses list every lens's encodings, whichever is
+/// asked for; `chnBit` says which lenses an entry is for. Keep one lens's.
+fn keep_lens_encodings(range: &mut Value, lens: usize) {
+    if let Some(entries) = range.get_mut("Enc").and_then(Value::as_array_mut) {
+        entries.retain(|e| e["chnBit"].as_u64().is_none_or(|bits| bits >> lens & 1 == 1));
+    }
 }
 
 /// The range entry for a stream at a given size. Reolink lists one entry
@@ -804,18 +817,30 @@ mod tests {
     }
 
     #[test]
+    fn encodings_of_the_other_lens_are_left_out() {
+        let all = json!({"Enc": [{"chnBit": 1, "id": "wide"}, {"chnBit": 2, "id": "pt"}, {"id": "any"}]});
+        let ids = |lens| {
+            let mut range = all.clone();
+            keep_lens_encodings(&mut range, lens);
+            range["Enc"].as_array().unwrap().iter().map(|e| e["id"].clone()).collect::<Vec<_>>()
+        };
+        assert_eq!(ids(0), ["wide", "any"]);
+        assert_eq!(ids(1), ["pt", "any"]);
+    }
+
+    #[test]
     fn set_param_adds_channel_and_drops_derived_fields() {
         let edited = json!({
             "audio": 1,
             "mainStream": {"size": "2560*1440", "width": 3840, "height": 2160, "resolution": 54, "bitRate": 2048},
             "subStream": {"size": "640*360", "width": 640, "height": 360, "bitRate": 256}
         });
-        let param = set_param("Enc", &edited);
+        let param = set_param("Enc", &edited, 0);
         assert_eq!(param["Enc"]["channel"], 0);
         assert_eq!(param["Enc"]["mainStream"], json!({"size": "2560*1440", "bitRate": 2048}));
         assert_eq!(param["Enc"]["subStream"], json!({"size": "640*360", "bitRate": 256}));
 
-        let image = set_param("Image", &json!({"bright": 140}));
-        assert_eq!(image, json!({"Image": {"bright": 140, "channel": 0}}));
+        let image = set_param("Image", &json!({"bright": 140}), 1);
+        assert_eq!(image, json!({"Image": {"bright": 140, "channel": 1}}));
     }
 }

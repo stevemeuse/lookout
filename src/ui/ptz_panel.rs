@@ -1,5 +1,5 @@
 //! The pan/tilt/zoom/focus panel over the single view, for cameras that
-//! have those controls (the E1 Zoom). Arrows and −/+ act while held;
+//! have those controls (the E1 Zoom, the OMVI 3i's pan/tilt lens). Arrows and −/+ act while held;
 //! sliders go to a position. Cameras without controls are remembered for
 //! the session, so the panel does not try them again.
 
@@ -12,7 +12,7 @@ use gtk::glib;
 use gtk::prelude::*;
 
 use crate::camera::{Credentials, SavedCamera};
-use crate::ptz::{self, Abilities, Command, Direction, Position, Preset, Update};
+use crate::ptz::{self, Abilities, Command, Direction, Extras, Position, Preset, Update};
 
 /// Wait this long after a slider stops moving before sending the position.
 const SLIDER_DELAY: Duration = Duration::from_millis(250);
@@ -41,14 +41,24 @@ struct Inner {
     preset_buttons: gtk::FlowBox,
     add_preset: gtk::MenuButton,
     presets: RefCell<Vec<Preset>>,
+    /// Auto-track, Patrol and Guard.
+    switches_row: gtk::Box,
+    tracking: gtk::ToggleButton,
+    patrol: gtk::ToggleButton,
+    guard: gtk::MenuButton,
+    guard_go: gtk::Button,
+    guard_return: gtk::CheckButton,
+    light_row: gtk::Box,
+    light: gtk::ToggleButton,
+    brightness: gtk::Scale,
     message: gtk::Label,
     commands: RefCell<Option<async_channel::Sender<Command>>>,
     /// Bumped on every connect; updates from an older camera are ignored.
     generation: Cell<u64>,
     /// Set while the code (not the user) moves sliders or switches.
     updating: Cell<bool>,
-    /// Cameras found to have no controls (by id), this session.
-    without_controls: RefCell<HashSet<String>>,
+    /// Cameras (id and lens) found to have no controls, this session.
+    without_controls: RefCell<HashSet<(String, usize)>>,
     pending_slider: RefCell<Option<glib::SourceId>>,
     on_fingerprint: FingerprintCallback,
 }
@@ -89,6 +99,40 @@ impl PtzPanel {
         sliders.append(&zoom_row);
         sliders.append(&focus_row);
         sliders.append(&presets_row);
+
+        let tracking = pill_toggle("Auto-track", "Follow people, vehicles and animals by itself");
+        let patrol = pill_toggle("Patrol", "Go round the presets, staying 10 seconds at each");
+        let guard_save = gtk::Button::builder().label("Save the current view as guard position").build();
+        let guard_go = gtk::Button::builder().label("Go there now").build();
+        let guard_return = gtk::CheckButton::new();
+        let guard_menu = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(4).build();
+        guard_menu.append(&guard_save);
+        guard_menu.append(&guard_go);
+        guard_menu.append(&guard_return);
+        let guard_popover = gtk::Popover::builder().child(&guard_menu).build();
+        let guard = gtk::MenuButton::builder()
+            .label("Guard")
+            .tooltip_text("The view the camera goes back to after being moved")
+            .popover(&guard_popover)
+            .css_classes(["lookout-pill"])
+            .build();
+        for button in [&guard_save, &guard_go] {
+            button.add_css_class("flat");
+        }
+        let switches_row = labelled_row("AUTO");
+        switches_row.append(&tracking);
+        switches_row.append(&patrol);
+        switches_row.append(&guard);
+        let light = pill_toggle("Spotlight", "Turn the camera's white light on");
+        light.set_valign(gtk::Align::Center);
+        let brightness = slider();
+        brightness.set_hexpand(true);
+        brightness.set_tooltip_text(Some("Spotlight brightness"));
+        let light_row = labelled_row("LIGHT");
+        light_row.append(&light);
+        light_row.append(&brightness);
+        sliders.append(&switches_row);
+        sliders.append(&light_row);
         sliders.append(&message);
         widget.append(&move_pad);
         widget.append(&sliders);
@@ -105,6 +149,15 @@ impl PtzPanel {
             preset_buttons,
             add_preset,
             presets: RefCell::default(),
+            switches_row,
+            tracking,
+            patrol,
+            guard,
+            guard_go,
+            guard_return,
+            light_row,
+            light,
+            brightness,
             message,
             commands: RefCell::default(),
             generation: Cell::new(0),
@@ -131,6 +184,27 @@ impl PtzPanel {
         connect_add_preset(&inner, &preset_name);
         connect_slider(&inner, &inner.zoom, Command::ZoomTo);
         connect_slider(&inner, &inner.focus, Command::FocusTo);
+        connect_slider(&inner, &inner.brightness, Command::SpotlightBrightness);
+        connect_switch(&inner, &inner.tracking, Command::Track);
+        connect_switch(&inner, &inner.patrol, Command::Patrol);
+        connect_switch(&inner, &inner.light, Command::Spotlight);
+        inner.guard_return.connect_toggled({
+            let inner = Rc::downgrade(&inner);
+            move |check| {
+                if let Some(inner) = inner.upgrade().filter(|i| !i.updating.get()) {
+                    inner.send(Command::GuardReturn(check.is_active()));
+                }
+            }
+        });
+        for (button, command) in [(&guard_save, Command::SetGuard), (&inner.guard_go, Command::GoToGuard)] {
+            let (inner, popover) = (Rc::downgrade(&inner), guard_popover.clone());
+            button.connect_clicked(move |_| {
+                popover.popdown();
+                if let Some(inner) = inner.upgrade() {
+                    inner.send(command.clone());
+                }
+            });
+        }
         toggle.connect_toggled({
             let inner = Rc::downgrade(&inner);
             move |toggle| {
@@ -146,7 +220,8 @@ impl PtzPanel {
     /// Show the controls for `camera`, if it has any.
     pub fn connect(&self, camera: &SavedCamera, credentials: Credentials) {
         self.disconnect();
-        if camera.rtsp_url.is_some() || self.inner.without_controls.borrow().contains(&camera.id) {
+        let key = (camera.id.clone(), camera.lens);
+        if camera.rtsp_url.is_some() || self.inner.without_controls.borrow().contains(&key) {
             return;
         }
         let generation = self.inner.generation.get();
@@ -161,18 +236,20 @@ impl PtzPanel {
                     break;
                 }
                 match update {
-                    Update::Ready { abilities, position, presets, fingerprint } => {
+                    Update::Ready { abilities, position, presets, extras, fingerprint } => {
                         if let Some(fingerprint) = fingerprint {
                             (inner.on_fingerprint)(&id, fingerprint);
                         }
                         inner.show(&abilities, &position);
                         Inner::set_presets(&inner, presets);
+                        inner.set_extras(&extras);
                     }
+                    Update::Extras(extras) => inner.set_extras(&extras),
                     Update::Position(position) => inner.set_position(&position),
                     Update::Presets(presets) => Inner::set_presets(&inner, presets),
                     Update::Unavailable(reason) => {
                         eprintln!("lookout: {name}: no camera controls ({reason})");
-                        inner.without_controls.borrow_mut().insert(id.clone());
+                        inner.without_controls.borrow_mut().insert(key.clone());
                         inner.commands.borrow_mut().take();
                         break;
                     }
@@ -220,6 +297,9 @@ impl Inner {
             self.focus.set_range(min as f64, max as f64);
         }
         self.presets_row.set_visible(abilities.presets);
+        if let Some((min, max)) = abilities.spotlight {
+            self.brightness.set_range(min as f64, max as f64);
+        }
         self.updating.set(false);
         self.set_position(position);
         self.message.set_visible(false);
@@ -259,6 +339,30 @@ impl Inner {
         *inner.presets.borrow_mut() = presets;
     }
 
+    fn set_extras(&self, extras: &Extras) {
+        self.updating.set(true);
+        self.tracking.set_visible(extras.tracking.is_some());
+        self.tracking.set_active(extras.tracking == Some(true));
+        self.patrol.set_visible(extras.patrol.is_some());
+        self.patrol.set_active(extras.patrol == Some(true));
+        self.guard.set_visible(extras.guard.is_some());
+        if let Some(guard) = &extras.guard {
+            self.guard_go.set_sensitive(guard.set);
+            self.guard_return.set_sensitive(guard.set);
+            self.guard_return.set_active(guard.enabled);
+            self.guard_return
+                .set_label(Some(&format!("Go back there {} seconds after being moved", guard.timeout)));
+        }
+        self.switches_row
+            .set_visible(extras.tracking.is_some() || extras.patrol.is_some() || extras.guard.is_some());
+        self.light_row.set_visible(extras.spotlight.is_some());
+        if let Some(light) = &extras.spotlight {
+            self.light.set_active(light.on);
+            self.brightness.set_value(light.brightness as f64);
+        }
+        self.updating.set(false);
+    }
+
     fn set_position(&self, position: &Position) {
         self.updating.set(true);
         if let Some(zoom) = position.zoom {
@@ -269,6 +373,29 @@ impl Inner {
         }
         self.updating.set(false);
     }
+}
+
+/// LABEL, for a row of pills under the sliders.
+fn labelled_row(label: &str) -> gtk::Box {
+    let row = gtk::Box::builder().spacing(6).visible(false).build();
+    row.append(
+        &gtk::Label::builder().label(label).width_chars(6).xalign(0.0).css_classes(["lookout-label"]).build(),
+    );
+    row
+}
+
+fn pill_toggle(label: &str, tooltip: &str) -> gtk::ToggleButton {
+    gtk::ToggleButton::builder().label(label).tooltip_text(tooltip).css_classes(["lookout-pill"]).build()
+}
+
+/// Send `command` when the user (not the code) flips `button`.
+fn connect_switch(inner: &Rc<Inner>, button: &gtk::ToggleButton, command: fn(bool) -> Command) {
+    let weak = Rc::downgrade(inner);
+    button.connect_toggled(move |button| {
+        if let Some(inner) = weak.upgrade().filter(|i| !i.updating.get()) {
+            inner.send(command(button.is_active()));
+        }
+    });
 }
 
 /// PRESETS  [Door] [Bench] … [+]

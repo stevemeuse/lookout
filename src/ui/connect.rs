@@ -78,7 +78,7 @@ pub async fn resolve(
                 Ok(Err(err)) => {
                     // ONVIF may simply be turned off: try Reolink's fixed URL.
                     eprintln!("lookout: {}: ONVIF failed, trying Reolink's RTSP URL: {err:#}", camera.name);
-                    let uri = reolink::rtsp_url(&camera.host, kind);
+                    let uri = reolink::rtsp_url(&camera.host, camera.lens, kind);
                     return Ok(Resolved {
                         description: format!("{} · {uri} (ONVIF failed: {err:#})", camera.name),
                         uri,
@@ -90,8 +90,9 @@ pub async fn resolve(
         }
     };
 
-    let profile =
-        streams.stream(kind).ok_or_else(|| ResolveError::Other("the camera has no video stream".into()))?;
+    let profile = streams
+        .stream(camera.lens, kind)
+        .ok_or_else(|| ResolveError::Other("the camera has no video stream".into()))?;
     Ok(Resolved {
         uri: profile.uri.clone(),
         description: format!(

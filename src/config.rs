@@ -234,6 +234,7 @@ mod tests {
             tls_fingerprint: None,
             alerts: false,
             camera_name: None,
+            lens: 0,
         }
     }
 
