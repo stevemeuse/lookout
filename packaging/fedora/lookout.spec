@@ -4,7 +4,7 @@
 %global debug_package %{nil}
 
 Name:           lookout
-Version:        0.2.7
+Version:        0.2.8
 Release:        1%{?dist}
 Summary:        Live view, motion alerts and settings for IP cameras
 License:        MIT
@@ -68,6 +68,10 @@ appstream-util validate-relax --nonet %{buildroot}%{_metainfodir}/io.github.stev
 %{_datadir}/icons/hicolor/scalable/apps/io.github.stevemeuse.Lookout.svg
 
 %changelog
+* Fri Dec 25 2026 Steve Meuse <18747184+stevemeuse@users.noreply.github.com> - 0.2.8-1
+- Cameras with two lenses (Reolink OMVI 3i PoE): a grid tile for each lens
+- Auto-track, patrol, guard position and spotlight in the controls panel
+
 * Sun Dec 20 2026 Steve Meuse <18747184+stevemeuse@users.noreply.github.com> - 0.2.7-1
 - Fullscreen (F11) and snapshots (Ctrl+S)
 - Move up and Move down in the camera menu

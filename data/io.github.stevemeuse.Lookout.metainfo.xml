@@ -34,6 +34,15 @@
   </provides>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="0.2.8" date="2026-12-25">
+      <description>
+        <p>Cameras with two lenses, and more pan/tilt controls.</p>
+        <ul>
+          <li>Reolink OMVI 3i PoE: its panorama and its pan/tilt lens each get a tile in the grid</li>
+          <li>Auto-track, patrol, guard position and spotlight in the controls panel, on cameras that have them</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.2.7" date="2026-12-20">
       <description>
         <p>Fullscreen and snapshots.</p>

@@ -1,3 +1,22 @@
+## What's new in 0.2.8
+
+- **Cameras with two lenses**, tested with the **Reolink OMVI 3i PoE** (a fixed
+  panorama and a pan/tilt lens). Each lens gets its own tile in the grid.
+  Double-click a tile to open that lens, or switch with the **Lens 1 of 2**
+  button in single view. Lookout finds the second lens the first time the
+  camera plays.
+- **Lenses in custom views**: drag the camera in once for its first lens, and
+  again for its second.
+- **More in the Controls panel**, on Reolink cameras that have them:
+  - **Auto-track**: turns the camera's own tracking on or off.
+  - **Patrol**: goes round your presets, 10 seconds at each, or runs a patrol
+    you set up in the Reolink app. It needs at least two presets.
+  - **Guard**: a saved view the camera can go back to after being moved.
+  - **Spotlight**: on/off and brightness.
+- On the OMVI 3i, the controls belong to the pan/tilt lens (lens 2), and the
+  settings window shows the settings of the lens last opened. Motion alerts
+  mark both lenses' tiles.
+
 ## What's new in 0.2.7
 
 - **Fullscreen**: F11 (or View ▸ Fullscreen) shows only the video, for a

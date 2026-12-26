@@ -54,7 +54,9 @@ CC BY), not real feeds. Authors and licences: [screenshot credits](docs/screensh
   reports. Other cameras get ONVIF image settings (brightness, contrast,
   saturation, sharpness, IR cut filter).
 - **Pan/tilt/zoom/focus**: on Reolink cameras that have them, including
-  presets.
+  presets, patrol, a guard position, auto-tracking and the spotlight.
+- **Cameras with two lenses**: each lens gets its own tile in the grid. The
+  **Lens 1 of 2** button in single view switches between them.
 - **Listen and talk**: in single view, **Listen** plays the camera's
   microphone, and holding **Talk** speaks through its speaker, on cameras with
   an ONVIF audio back-channel (tested on the Reolink Video Doorbell). Listening
@@ -71,6 +73,7 @@ CC BY), not real feeds. Authors and licences: [screenshot credits](docs/screensh
 | --- | --- | --- | --- |
 | Reolink RLC-810A | ✓ | Reolink web API | |
 | Reolink E1 Zoom | ✓ | Reolink web API | pan/tilt/zoom/focus, presets |
+| Reolink OMVI 3i PoE | ✓ | Reolink web API | two lenses; pan/tilt, presets, patrol, guard, auto-track, spotlight |
 | Reolink Video Doorbell | ✓ | ONVIF image settings | ONVIF and RTSP only; rings arrive as motion events |
 | TP-Link Tapo C121 | ✓ | ONVIF image settings | ONVIF on port 2020 |
 
