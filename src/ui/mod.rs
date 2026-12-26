@@ -15,7 +15,7 @@ mod tile;
 mod view_dialog;
 
 use std::cell::{Cell, OnceCell, RefCell};
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::rc::Rc;
 
 use anyhow::anyhow;
@@ -80,8 +80,8 @@ struct State {
     status: gtk::Label,
     /// Right end of the status bar: green when every camera plays.
     connection: gtk::Label,
-    /// Current problems by camera id, for the connection label.
-    problems: RefCell<HashMap<String, String>>,
+    /// Current problems by camera id and lens, for the connection label.
+    problems: RefCell<BTreeMap<(String, usize), String>>,
     theme: OnceCell<Rc<ThemeManager>>,
     /// Pan/tilt/zoom/focus over the single view, for cameras that have them.
     ptz: OnceCell<PtzPanel>,
@@ -260,7 +260,7 @@ pub fn build_main_window(app: &gtk::Application, initial: Option<&str>) {
             .css_classes(["lookout-pill"])
             .build(),
         lens_button: gtk::Button::builder()
-            .tooltip_text("Show this camera's next lens, here and in the grid")
+            .tooltip_text("Show this camera's next lens")
             .css_classes(["lookout-pill"])
             .visible(false)
             .build(),
@@ -637,17 +637,55 @@ impl State {
     }
 
     /// Show (or clear) a camera's problem in the sidebar and the status bar.
-    fn set_problem(&self, id: &str, problem: Option<&str>) {
-        if problem.is_none() {
-            // Playing: the camera answered ONVIF, so its name is known.
-            self.adopt_name(id);
-        }
-        self.sidebar().set_problem(id, problem);
+    /// A grid tile's lens has a problem, or (None) plays.
+    fn set_problem(self: &Rc<Self>, id: &str, lens: usize, problem: Option<&str>) {
+        let key = (id.to_string(), lens);
         match problem {
-            Some(p) => self.problems.borrow_mut().insert(id.to_string(), p.to_string()),
-            None => self.problems.borrow_mut().remove(id),
+            Some(p) => self.problems.borrow_mut().insert(key, p.to_string()),
+            None => self.problems.borrow_mut().remove(&key),
         };
+        self.problems_changed(id, problem.is_none());
+    }
+
+    /// The same for a camera as a whole, as the single view finds it.
+    fn set_camera_problem(self: &Rc<Self>, id: &str, problem: Option<&str>) {
+        self.problems.borrow_mut().retain(|(camera, _), _| camera != id);
+        if let Some(p) = problem {
+            let lens = self.camera(id).map_or(0, |c| c.lens);
+            self.problems.borrow_mut().insert((id.to_string(), lens), p.to_string());
+        }
+        self.problems_changed(id, problem.is_none());
+    }
+
+    fn problems_changed(self: &Rc<Self>, id: &str, playing: bool) {
+        if playing {
+            // The camera answered ONVIF, so its name and lenses are known.
+            self.adopt_name(id);
+            self.adopt_lenses(id);
+        }
+        self.sidebar().set_problem(id, self.problem(id).as_deref());
         self.update_connection();
+    }
+
+    /// The first problem of any of the camera's lenses.
+    fn problem(&self, id: &str) -> Option<String> {
+        self.problems.borrow().iter().find(|((camera, _), _)| camera == id).map(|(_, p)| p.clone())
+    }
+
+    /// Remember how many lenses the camera reports; new ones get a tile.
+    fn adopt_lenses(self: &Rc<Self>, id: &str) {
+        let Some(lenses) = self.streams.borrow().get(id).map(|s| s.lenses().max(1)) else { return };
+        let Some(camera) = self.camera(id).filter(|c| c.lenses != lenses) else { return };
+        eprintln!("lookout: {} has {lenses} lens{}", camera.name, if lenses == 1 { "" } else { "es" });
+        self.config.borrow_mut().upsert(SavedCamera { lenses, ..camera });
+        self.save_config();
+        // Not now: this may be running in a callback of a tile's player.
+        let state = Rc::downgrade(self);
+        glib::idle_add_local_once(move || {
+            if let Some(state) = state.upgrade() {
+                state.rebuild_grid(None);
+            }
+        });
     }
 
     /// Take the name the camera reports for itself (Reolink: its video
@@ -669,7 +707,7 @@ impl State {
         }
         eprintln!("lookout: {old_name} is now called {} (the name set on the camera)", camera.name);
         self.refresh_sidebar();
-        if let Some(tile) = self.tiles.borrow().iter().find(|t| t.camera().id == id) {
+        for tile in self.tiles.borrow().iter().filter(|t| t.camera().id == id) {
             tile.set_camera(&camera);
         }
         if self.current.borrow().as_deref() == Some(id) {
@@ -684,13 +722,12 @@ impl State {
     /// with the details in the tooltip.
     fn update_connection(&self) {
         let config = self.config.borrow();
-        let problems = self.problems.borrow();
         // A grid of several pages watches only the cameras on its page.
         let paged = self.paged.borrow();
         let watched: Vec<&SavedCamera> =
             config.cameras.iter().filter(|c| paged.as_ref().is_none_or(|ids| ids.contains(&c.id))).collect();
         let failing: Vec<String> =
-            watched.iter().filter_map(|c| problems.get(&c.id).map(|p| format!("{}: {p}", c.name))).collect();
+            watched.iter().filter_map(|c| self.problem(&c.id).map(|p| format!("{}: {p}", c.name))).collect();
         let total = watched.len();
         let label = &self.connection;
         label.remove_css_class("lookout-good");
@@ -822,7 +859,7 @@ impl State {
 
     /// Show an error for camera `id` (None for unsaved streams) in the video
     /// area, the status line, the sidebar and on stderr.
-    fn show_error(&self, id: Option<&str>, name: &str, error: &str) {
+    fn show_error(self: &Rc<Self>, id: Option<&str>, name: &str, error: &str) {
         eprintln!("lookout: {name}: {error}");
         if error == NotAuthorized.to_string() && id.is_some() {
             self.show(
@@ -831,7 +868,7 @@ impl State {
                 "The saved user name or password is wrong for this camera.",
             );
             if let Some(id) = id {
-                self.set_problem(id, Some(AUTH_PROBLEM));
+                self.set_camera_problem(id, Some(AUTH_PROBLEM));
             }
         } else {
             self.show(Look::Error, &format!("Could not play {name}"), error);
@@ -889,7 +926,7 @@ impl State {
                 }
                 Err(ResolveError::NoPassword) => {
                     eprintln!("lookout: {name}: no password in the keyring");
-                    state.set_problem(&camera.id, Some("no saved password"));
+                    state.set_camera_problem(&camera.id, Some("no saved password"));
                     state.show(
                         Look::LoginError,
                         &format!("No password saved for {name}"),
@@ -902,9 +939,10 @@ impl State {
         });
     }
 
-    /// How many lenses `id` has, once it has said so.
+    /// How many lenses `id` has, as it says now or else last said.
     fn lenses(&self, id: &str) -> usize {
-        self.streams.borrow().get(id).map_or(1, CameraStreams::lenses)
+        let reported = self.streams.borrow().get(id).map(CameraStreams::lenses);
+        reported.or_else(|| self.camera(id).map(|c| c.lenses)).unwrap_or(1).max(1)
     }
 
     fn update_lens_button(&self, camera: &SavedCamera) {
@@ -913,17 +951,19 @@ impl State {
         self.lens_button.set_label(&format!("Lens {} of {lenses}", camera.lens.min(lenses - 1) + 1));
     }
 
-    /// Show the current camera's next lens, and keep it for the grid too.
+    /// Show the current camera's next lens.
     fn next_lens(self: &Rc<Self>) {
         let current = self.current.borrow().clone();
         let Some(camera) = current.and_then(|id| self.camera(&id)) else { return };
-        let lens = (camera.lens + 1) % self.lenses(&camera.id).max(1);
-        let id = camera.id.clone();
+        self.set_lens(&camera.id, (camera.lens + 1) % self.lenses(&camera.id));
+        self.open(&camera.id);
+    }
+
+    /// Choose the lens the single view shows.
+    fn set_lens(&self, id: &str, lens: usize) {
+        let Some(camera) = self.camera(id).filter(|c| c.lens != lens) else { return };
         self.config.borrow_mut().upsert(SavedCamera { lens, ..camera });
-        if self.save_config() {
-            self.rebuild_grid(None); // Its tile changes lens too.
-            self.open(&id);
-        }
+        self.save_config();
     }
 
     // ---- Grid and single view ----
@@ -1009,7 +1049,8 @@ impl State {
         self.mode.set(Mode::Grid);
         self.set_grid_button(true);
         self.update_settings(|s| s.view = "grid".into());
-        let count = self.tiles.borrow().len();
+        // Cameras, not tiles: one with two lenses has two.
+        let count = self.tiles.borrow().iter().map(|t| t.camera().id.clone()).collect::<HashSet<_>>().len();
         if let Some(view) = custom {
             self.view.set_visible_child_name("grid");
             let hint = if count == 0 {
@@ -1216,16 +1257,21 @@ impl State {
                 };
                 let page = layout.page(0, 0);
                 let slots = (0..page.slots())
-                    .map(|i| view.camera_at(i).and_then(|id| cameras.iter().find(|c| c.id == id).cloned()))
+                    .map(|i| {
+                        let (id, lens) = view.camera_at(i)?;
+                        let camera = cameras.iter().find(|c| c.id == id && lens < c.lenses.max(1))?;
+                        Some(SavedCamera { lens, ..camera.clone() })
+                    })
                     .collect();
                 (layout, page, slots)
             }
             None => {
                 let layout = GridLayout::parse(&self.settings.borrow().grid_layout);
-                let page = layout.page(cameras.len(), self.grid_page.get());
+                let tiles: Vec<SavedCamera> = cameras.iter().flat_map(SavedCamera::each_lens).collect();
+                let page = layout.page(tiles.len(), self.grid_page.get());
                 self.grid_page.set(page.page);
                 self.update_settings(|s| s.grid_page = page.page);
-                let slots = cameras[page.cameras.clone()].iter().cloned().map(Some).collect();
+                let slots = tiles[page.cameras.clone()].iter().cloned().map(Some).collect();
                 (layout, page, slots)
             }
         };
@@ -1235,10 +1281,11 @@ impl State {
         // Cameras off the page are no longer watched: forget their problems.
         let on_page: Vec<String> = slots.iter().flatten().map(|c| c.id.clone()).collect();
         // (Not set_problem(None), which also means the camera just played.)
+        let shown: HashSet<(String, usize)> =
+            slots.iter().flatten().map(|c| (c.id.clone(), c.lens)).collect();
+        self.problems.borrow_mut().retain(|key, _| shown.contains(key));
         for camera in &cameras {
-            if !on_page.contains(&camera.id) && self.problems.borrow_mut().remove(&camera.id).is_some() {
-                self.sidebar().set_problem(&camera.id, None);
-            }
+            self.sidebar().set_problem(&camera.id, self.problem(&camera.id).as_deref());
         }
         *self.paged.borrow_mut() = (page.pages > 1 || custom.is_some()).then_some(on_page);
         let mut tiles = Vec::with_capacity(slots.len());
@@ -1253,9 +1300,12 @@ impl State {
                 );
                 continue;
             };
-            let reusable = old
-                .iter()
-                .position(|t| t.camera().same_connection(&camera) && Some(camera.id.as_str()) != restart);
+            let reusable = old.iter().position(|t| {
+                let shown = t.camera();
+                shown.same_connection(&camera)
+                    && shown.lens == camera.lens
+                    && Some(camera.id.as_str()) != restart
+            });
             let tile = match reusable {
                 Some(index) => {
                     let tile = old.swap_remove(index);
@@ -1297,16 +1347,17 @@ impl State {
     fn new_tile(self: &Rc<Self>, camera: SavedCamera) -> Tile {
         let on_problem = {
             let state = Rc::downgrade(self);
-            Rc::new(move |id: &str, problem: Option<&str>| {
+            Rc::new(move |id: &str, lens: usize, problem: Option<&str>| {
                 if let Some(state) = state.upgrade() {
-                    state.set_problem(id, problem);
+                    state.set_problem(id, lens, problem);
                 }
             })
         };
         let on_open = {
             let state = Rc::downgrade(self);
-            Rc::new(move |id: &str| {
+            Rc::new(move |id: &str, lens: usize| {
                 if let Some(state) = state.upgrade() {
+                    state.set_lens(id, lens);
                     state.show_single(id);
                 }
             })
@@ -1322,7 +1373,7 @@ impl State {
             Some(kind) => self.activity.borrow_mut().insert(id.to_string(), kind),
             None => self.activity.borrow_mut().remove(id),
         };
-        if let Some(tile) = self.tiles.borrow().iter().find(|t| t.camera().id == id) {
+        for tile in self.tiles.borrow().iter().filter(|t| t.camera().id == id) {
             tile.set_activity(kind.map(alerts::Kind::label));
         }
     }
@@ -1385,7 +1436,7 @@ impl State {
                     None => state.status.set_label(&format!("Playing {description}")),
                 }
                 if let Some(id) = &id {
-                    state.set_problem(id, None);
+                    state.set_camera_problem(id, None);
                 }
                 state.offer_listening();
                 // The audio track may come up after the first frame: look again.
@@ -1471,6 +1522,7 @@ impl State {
                 alerts: false,
                 camera_name: None,
                 lens: 0,
+                lenses: 1,
             };
             state.save_camera(camera, Some(fields.password), handle);
         });
@@ -1532,6 +1584,7 @@ impl State {
                     if updated.host == camera.host {
                         updated.tls_fingerprint = camera.tls_fingerprint.clone();
                         updated.lens = camera.lens;
+                        updated.lenses = camera.lenses;
                     }
                     updated.alerts = camera.alerts;
                     updated.camera_name = camera.camera_name.clone();
@@ -1568,7 +1621,7 @@ impl State {
                 Some(streams) => state.streams.borrow_mut().insert(camera.id.clone(), streams),
                 None => state.streams.borrow_mut().remove(&camera.id),
             };
-            state.set_problem(&camera.id, None);
+            state.set_camera_problem(&camera.id, None);
             state.refresh_sidebar();
             handle.close();
             state.show_single(&camera.id);
@@ -1649,7 +1702,7 @@ impl State {
             self.open(id);
         }
         if self.tiles_running.get() {
-            if let Some(tile) = self.tiles.borrow().iter().find(|t| t.camera().id == id) {
+            for tile in self.tiles.borrow().iter().filter(|t| t.camera().id == id) {
                 tile.start();
             }
         }
@@ -1679,7 +1732,7 @@ impl State {
             return;
         }
         self.streams.borrow_mut().remove(id);
-        self.set_problem(id, None);
+        self.set_camera_problem(id, None);
         let id_owned = id.to_string();
         glib::spawn_future_local(async move {
             if let Ok(Err(err)) = gio::spawn_blocking(move || secrets::clear(&id_owned)).await {
@@ -1758,8 +1811,11 @@ fn connect_view_editing(state: &Rc<State>) {
                 let Some(state) = weak.upgrade() else { return };
                 match text.strip_prefix(SLOT_DRAG).and_then(|from| from.parse::<usize>().ok()) {
                     Some(from) => state.edit_view(|view| view.swap(from, slot)),
-                    None if state.camera(&text).is_some() => state.edit_view(|view| view.place(slot, &text)),
-                    None => {}
+                    None => {
+                        if let Some(camera) = state.camera(&text) {
+                            state.edit_view(|view| view.place_camera(slot, &camera.id, camera.lenses));
+                        }
+                    }
                 }
             });
             true
@@ -2079,6 +2135,7 @@ fn camera_from_fields(id: String, fields: Fields) -> Result<(SavedCamera, Option
         alerts: false,
         camera_name: None,
         lens: 0,
+        lenses: 1,
     };
     Ok((camera, password))
 }

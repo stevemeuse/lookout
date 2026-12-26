@@ -18,10 +18,11 @@ use super::connect::{self, ResolveError, StreamCache};
 const FIRST_RETRY: Duration = Duration::from_secs(5);
 const MAX_RETRY: Duration = Duration::from_secs(60);
 
-/// Reports a camera's problem (None: it is playing) to the window.
-pub type ProblemCallback = Rc<dyn Fn(&str, Option<&str>)>;
-/// Called with the camera id when the tile is double-clicked.
-pub type OpenCallback = Rc<dyn Fn(&str)>;
+/// Reports a lens's problem (None: it is playing) to the window: camera id,
+/// lens, problem.
+pub type ProblemCallback = Rc<dyn Fn(&str, usize, Option<&str>)>;
+/// Called with the camera id and lens when the tile is double-clicked.
+pub type OpenCallback = Rc<dyn Fn(&str, usize)>;
 
 pub struct Tile {
     pub widget: gtk::Overlay,
@@ -59,7 +60,7 @@ impl Tile {
             .css_classes(["lookout-tile"])
             .build();
         let name = gtk::Label::builder()
-            .label(camera.name.to_uppercase())
+            .label(camera.tile_name().to_uppercase())
             .halign(gtk::Align::Start)
             .valign(gtk::Align::Start)
             .ellipsize(gtk::pango::EllipsizeMode::End)
@@ -82,7 +83,7 @@ impl Tile {
             .child(&picture)
             .hexpand(true)
             .vexpand(true)
-            .tooltip_text(format!("{} ({}). Double-click to open.", camera.name, camera.host))
+            .tooltip_text(format!("{} ({}). Double-click to open.", camera.tile_name(), camera.host))
             .build();
         let activity = gtk::Label::builder()
             .halign(gtk::Align::End)
@@ -95,10 +96,10 @@ impl Tile {
         widget.add_overlay(&name);
 
         let click = gtk::GestureClick::new();
-        let id = camera.id.clone();
+        let (id, lens) = (camera.id.clone(), camera.lens);
         click.connect_pressed(move |_, presses, _, _| {
             if presses == 2 {
-                on_open(&id);
+                on_open(&id, lens);
             }
         });
         widget.add_controller(click);
@@ -126,12 +127,16 @@ impl Tile {
         self.inner.camera.borrow()
     }
 
-    /// The camera was renamed: show the new name, keep playing.
+    /// The camera was renamed: show the new name, keep playing this lens.
     pub fn set_camera(&self, camera: &SavedCamera) {
-        self.inner.name_label.set_label(&camera.name.to_uppercase());
-        self.widget
-            .set_tooltip_text(Some(&format!("{} ({}). Double-click to open.", camera.name, camera.host)));
-        *self.inner.camera.borrow_mut() = camera.clone();
+        let camera = SavedCamera { lens: self.camera().lens, ..camera.clone() };
+        self.inner.name_label.set_label(&camera.tile_name().to_uppercase());
+        self.widget.set_tooltip_text(Some(&format!(
+            "{} ({}). Double-click to open.",
+            camera.tile_name(),
+            camera.host
+        )));
+        *self.inner.camera.borrow_mut() = camera;
     }
 
     pub fn start(&self) {
@@ -234,11 +239,14 @@ impl Inner {
                 if let Some(decoder) =
                     inner.player.try_borrow().ok().and_then(|p| p.as_ref().and_then(|p| p.decoder()))
                 {
-                    super::log_decoder(&inner.camera.borrow().name, &decoder);
+                    super::log_decoder(&inner.camera.borrow().tile_name(), &decoder);
                 }
                 inner.failures.set(0);
-                let id = inner.camera.borrow().id.clone();
-                (inner.on_problem)(&id, None);
+                let (id, lens) = {
+                    let camera = inner.camera.borrow();
+                    (camera.id.clone(), camera.lens)
+                };
+                (inner.on_problem)(&id, lens, None);
             }
         });
         self.picture.set_paintable(Some(&player.paintable));
@@ -247,20 +255,20 @@ impl Inner {
 
     fn fail(self: &Rc<Self>, err: ResolveError) {
         self.stop();
-        let (id, name) = {
+        let (id, lens, name) = {
             let camera = self.camera.borrow();
-            (camera.id.clone(), camera.name.clone())
+            (camera.id.clone(), camera.lens, camera.tile_name())
         };
         match &err {
             ResolveError::NotAuthorized => {
                 eprintln!("lookout: {name}: the camera refused the user name or password");
                 self.set_status(false, "Wrong user name or password");
-                (self.on_problem)(&id, Some("wrong user name or password"));
+                (self.on_problem)(&id, lens, Some("wrong user name or password"));
             }
             ResolveError::NoPassword => {
                 eprintln!("lookout: {name}: no password in the keyring");
                 self.set_status(false, "No saved password");
-                (self.on_problem)(&id, Some("no saved password"));
+                (self.on_problem)(&id, lens, Some("no saved password"));
             }
             ResolveError::Other(message) => {
                 let failures = self.failures.get() + 1;

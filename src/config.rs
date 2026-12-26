@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 
-use crate::camera::SavedCamera;
+use crate::camera::{lens_ref, split_lens_ref, SavedCamera};
 use crate::discovery::DiscoveredDevice;
 
 #[derive(Debug, Default, Serialize, Deserialize)]
@@ -25,21 +25,36 @@ pub struct View {
     pub name: String,
     /// "<rows>x<columns>", as the grid layouts.
     pub layout: String,
-    /// A camera id per slot, in reading order; "" is an empty slot. May be
+    /// A camera id (`camera::lens_ref`: "id#2" for its second lens) per
+    /// slot, in reading order; "" is an empty slot. May be
     /// shorter than the layout (the rest is empty).
     #[serde(default)]
     pub slots: Vec<String>,
 }
 
 impl View {
-    /// The camera in `slot`, if any.
-    pub fn camera_at(&self, slot: usize) -> Option<&str> {
-        self.slots.get(slot).map(String::as_str).filter(|id| !id.is_empty())
+    /// The camera (id and lens) in `slot`, if any.
+    pub fn camera_at(&self, slot: usize) -> Option<(&str, usize)> {
+        self.slots.get(slot).filter(|id| !id.is_empty()).map(|id| split_lens_ref(id))
     }
 
-    /// Put `camera` in `slot`. If the view already shows it elsewhere, the
+    /// How many different cameras it shows.
+    pub fn cameras(&self) -> usize {
+        let ids: std::collections::HashSet<&str> =
+            self.slots.iter().filter(|s| !s.is_empty()).map(|s| split_lens_ref(s).0).collect();
+        ids.len()
+    }
+
+    /// Put a camera with `lenses` lenses in `slot`: its first lens not yet
+    /// in the view, so dropping it again adds the next one.
+    pub fn place_camera(&mut self, slot: usize, id: &str, lenses: usize) {
+        let lens = (0..lenses).find(|&lens| !self.slots.contains(&lens_ref(id, lens))).unwrap_or(0);
+        self.place(slot, &lens_ref(id, lens));
+    }
+
+    /// Put `camera` (a lens reference) in `slot`. If the view already shows it elsewhere, the
     /// two slots swap, so a camera is never shown twice.
-    pub fn place(&mut self, slot: usize, camera: &str) {
+    fn place(&mut self, slot: usize, camera: &str) {
         let from = self.slots.iter().position(|id| id == camera);
         self.grow(slot + 1);
         match from {
@@ -166,7 +181,7 @@ impl Config {
     pub fn remove(&mut self, id: &str) -> Option<SavedCamera> {
         let index = self.cameras.iter().position(|c| c.id == id)?;
         for view in &mut self.views {
-            while let Some(slot) = view.slots.iter().position(|s| s == id) {
+            while let Some(slot) = view.slots.iter().position(|s| split_lens_ref(s).0 == id) {
                 view.clear(slot);
             }
         }
@@ -235,6 +250,7 @@ mod tests {
             alerts: false,
             camera_name: None,
             lens: 0,
+            lenses: 1,
         }
     }
 
@@ -283,6 +299,23 @@ mod tests {
     }
 
     #[test]
+    fn dropping_a_camera_again_adds_its_next_lens() {
+        let mut config = Config::default();
+        config.upsert(camera("two", "192.0.2.1"));
+        let id = config.add_view("Yard", "2x2");
+        let view = config.view_mut(&id).unwrap();
+        view.place_camera(0, "two", 2);
+        view.place_camera(1, "two", 2);
+        assert_eq!(view.slots, ["two", "two#2"]);
+        assert_eq!((view.camera_at(1), view.cameras()), (Some(("two", 1)), 1));
+        // Both are there: the first one moves.
+        view.place_camera(2, "two", 2);
+        assert_eq!(view.slots, ["", "two#2", "two"]);
+        config.remove("two");
+        assert!(config.view(&id).unwrap().slots.is_empty(), "every lens goes with the camera");
+    }
+
+    #[test]
     fn views_place_swap_and_shrink() {
         let mut config = Config::default();
         for id in ["a", "b", "c"] {
@@ -302,7 +335,7 @@ mod tests {
         assert_eq!(view.slots, ["a", "b"]);
         view.swap(0, 2);
         assert_eq!(view.slots, ["", "b", "a"]);
-        assert_eq!((view.camera_at(0), view.camera_at(1), view.camera_at(9)), (None, Some("b"), None));
+        assert_eq!((view.camera_at(0), view.camera_at(1), view.camera_at(9)), (None, Some(("b", 0)), None));
         view.clear(2);
         assert_eq!(view.slots, ["", "b"]);
         view.place(3, "c");
@@ -328,7 +361,7 @@ mod tests {
         let loaded = Config::load_from(&path).unwrap();
         std::fs::remove_file(&path).ok();
         assert_eq!(loaded.views, config.views);
-        assert_eq!(loaded.views[0].camera_at(2), Some("a"));
+        assert_eq!(loaded.views[0].camera_at(2), Some(("a", 0)));
     }
 
     #[test]

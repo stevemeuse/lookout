@@ -44,10 +44,39 @@ pub struct SavedCamera {
     /// a name the camera gave from one the user chose.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub camera_name: Option<String>,
-    /// Which lens to show, from 0, on cameras with several (the OMVI 3i has
-    /// a fixed panorama and a pan/tilt lens). Also the web API's channel.
+    /// Which lens the single view shows, from 0, on cameras with several (the
+    /// OMVI 3i has a fixed panorama and a pan/tilt lens). Also the web API's
+    /// channel. A grid tile's copy of the camera has the tile's lens here.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub lens: usize,
+    /// How many lenses the camera last reported: each gets a grid tile.
+    #[serde(default = "one", skip_serializing_if = "is_one")]
+    pub lenses: usize,
+}
+
+fn one() -> usize {
+    1
+}
+
+fn is_one(n: &usize) -> bool {
+    *n == 1
+}
+
+/// A lens in a view's slot: the camera's id for the first one, "id#2" for
+/// the second, and so on.
+pub fn lens_ref(id: &str, lens: usize) -> String {
+    match lens {
+        0 => id.to_string(),
+        n => format!("{id}#{}", n + 1),
+    }
+}
+
+/// The camera id and lens (from 0) of a `lens_ref`.
+pub fn split_lens_ref(text: &str) -> (&str, usize) {
+    match text.rsplit_once('#').map(|(id, n)| (id, n.parse::<usize>())) {
+        Some((id, Ok(n))) if n >= 1 => (id, n - 1),
+        _ => (text, 0),
+    }
 }
 
 fn is_zero(n: &usize) -> bool {
@@ -57,9 +86,24 @@ fn is_zero(n: &usize) -> bool {
 impl SavedCamera {
     /// Same camera, reached the same way: a running stream or event
     /// subscription for it is still valid (a new name does not matter).
+    /// Which lens is not compared: events are the whole camera's.
     pub fn same_connection(&self, other: &SavedCamera) -> bool {
-        (&self.id, &self.host, &self.username, &self.device_url, &self.rtsp_url, self.lens)
-            == (&other.id, &other.host, &other.username, &other.device_url, &other.rtsp_url, other.lens)
+        (&self.id, &self.host, &self.username, &self.device_url, &self.rtsp_url)
+            == (&other.id, &other.host, &other.username, &other.device_url, &other.rtsp_url)
+    }
+
+    /// The camera as each of its grid tiles shows it: one per lens.
+    pub fn each_lens(&self) -> impl Iterator<Item = SavedCamera> + '_ {
+        (0..self.lenses.max(1)).map(|lens| SavedCamera { lens, ..self.clone() })
+    }
+
+    /// The name on a grid tile: with the lens, if there are several.
+    pub fn tile_name(&self) -> String {
+        if self.lenses > 1 {
+            format!("{} · lens {}", self.name, self.lens + 1)
+        } else {
+            self.name.clone()
+        }
     }
 
     /// Take the name the camera reports for itself, unless the user named
@@ -115,6 +159,7 @@ mod tests {
             alerts: false,
             camera_name: None,
             lens: 0,
+            lenses: 1,
         }
     }
 
@@ -128,6 +173,21 @@ mod tests {
         assert_eq!(c.name, "Workshop");
         // Nothing new: nothing to save.
         assert!(!c.adopt_name("Workshop", &["E1 Zoom"]));
+    }
+
+    #[test]
+    fn lenses_have_tiles_and_references() {
+        let one = camera("Shed");
+        assert_eq!(one.each_lens().map(|c| c.tile_name()).collect::<Vec<_>>(), ["Shed"]);
+        let two = SavedCamera { lenses: 2, lens: 1, ..camera("Yard") };
+        let tiles: Vec<_> = two.each_lens().map(|c| (c.lens, c.tile_name())).collect();
+        assert_eq!(tiles, [(0, "Yard · lens 1".to_string()), (1, "Yard · lens 2".to_string())]);
+
+        let id = "urn:uuid:0-1";
+        assert_eq!((lens_ref(id, 0), lens_ref(id, 1)), (id.to_string(), format!("{id}#2")));
+        assert_eq!(split_lens_ref(id), (id, 0));
+        assert_eq!(split_lens_ref("urn:uuid:0-1#2"), (id, 1));
+        assert_eq!(split_lens_ref("odd#name"), ("odd#name", 0));
     }
 
     #[test]

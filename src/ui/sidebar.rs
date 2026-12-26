@@ -293,7 +293,7 @@ impl Sidebar {
             .iter()
             .find(|(value, _)| *value == view.layout)
             .map_or(view.layout.clone(), |(_, label)| label.replace('_', ""));
-        let count = view.slots.iter().filter(|id| !id.is_empty()).count();
+        let count = view.cameras();
         let detail = match count {
             0 => format!("{size} · empty"),
             1 => format!("{size} · 1 camera"),
